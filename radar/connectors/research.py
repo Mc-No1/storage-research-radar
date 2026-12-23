@@ -63,7 +63,7 @@ def fetch_crossref(window_days: int, batch: str) -> tuple[list[dict[str, Any]], 
                 "select": "DOI,title,published,published-online,published-print,abstract,container-title,author,type",
             }
         )
-        resp = fetch_url("https://api.crossref.org/works?" + params, timeout=16, retries=1)
+        resp = fetch_url("https://api.crossref.org/works?" + params, timeout=24, retries=2)
         items = json.loads(resp.text()).get("message", {}).get("items", [])
         candidates += len(items)
         for it in items:

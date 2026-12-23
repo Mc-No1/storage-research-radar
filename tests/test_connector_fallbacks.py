@@ -209,6 +209,60 @@ class ConnectorFallbackTests(unittest.TestCase):
         self.assertEqual(recs[0]["published_at"], "2026-12-20")
         self.assertEqual(recs[0]["doi"], "10.1038/s41560-026-77777-1")
 
+    def test_ember_prefers_wp_api_and_falls_back_to_google_news(self) -> None:
+        wp_payload = json.dumps(
+            [
+                {
+                    "date": "2026-12-03T01:00:00",
+                    "link": "https://ember-energy.org/latest-insights/battery-storage-britain",
+                    "title": {"rendered": "Battery storage is plugging in at retired coal power sites"},
+                    "excerpt": {"rendered": "<p>Over a third of retired coal sites now host batteries.</p>"},
+                },
+                {
+                    "date": "2026-12-01T00:00:00",
+                    "link": "https://ember-energy.org/latest-insights/methane-study",
+                    "title": {"rendered": "Coal mine methane measurement"},
+                    "excerpt": {"rendered": "<p>Unrelated methane note.</p>"},
+                },
+            ]
+        )
+        with patch.object(reports, "fetch_url", return_value=_resp("https://ember-energy.org/wp-json/wp/v2/insight_page", wp_payload, "application/json")):
+            recs, cand = reports.fetch_ember_insights(30, "daily")
+        self.assertEqual(cand, 2)
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["published_at"], "2026-12-03")
+        self.assertEqual(recs[0]["date_evidence"], "ember:wp-api-date")
+        self.assertIn("retired coal sites", recs[0]["summary"])
+
+        gnews_rss = """<rss version="2.0"><channel><title>Google News</title>
+        <item>
+          <title>Battery storage accelerates grid flexibility - Ember Energy</title>
+          <link>https://news.google.com/rss/articles/EMBER_REAL</link>
+          <pubDate>Tue, 15 Dec 2026 07:00:00 GMT</pubDate>
+          <source url="https://ember-energy.org">Ember Energy</source>
+        </item>
+        <item>
+          <title>Some blog mentioning Ember battery report</title>
+          <link>https://news.google.com/rss/articles/OTHER</link>
+          <pubDate>Wed, 16 Dec 2026 07:00:00 GMT</pubDate>
+          <source url="https://other-news.example">Other</source>
+        </item>
+        </channel></rss>"""
+
+        def fake_ember_waf(url: str, **kwargs):
+            from urllib.parse import urlsplit
+            if (urlsplit(url).hostname or "").endswith("ember-energy.org"):
+                raise FetchError("access_denied", "HTTP 403", status=403)
+            return _resp(url, gnews_rss, "application/xml")
+
+        with patch.object(reports, "fetch_url", side_effect=fake_ember_waf):
+            recs2, cand2 = reports.fetch_ember_insights(30, "daily")
+        self.assertEqual(cand2, 2)
+        self.assertEqual(len(recs2), 1)
+        self.assertEqual(recs2[0]["title"], "Battery storage accelerates grid flexibility")
+        self.assertEqual(recs2[0]["published_at"], "2026-12-15")
+        self.assertEqual(recs2[0]["date_evidence"], "google-news:ember-pubDate")
+
 
 if __name__ == "__main__":
     unittest.main()

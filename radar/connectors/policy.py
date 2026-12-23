@@ -113,15 +113,16 @@ def fetch_ndrc_policies(window_days: int, batch: str) -> tuple[list[dict[str, An
                 if um:
                     pub_date, prec = f"{um.group(1)}-{um.group(2)}-{um.group(3)}", "day"
                     ev = "ndrc:url-date"
-            try:
-                detail = fetch_url(full_url, timeout=10, retries=0).text()
-                mdate = _extract_meta(detail, "PubDate")
-                if mdate:
-                    dd, dp = parse_any_date(mdate)
-                    if dd:
-                        pub_date, prec, ev = dd, dp, "ndrc:meta-PubDate"
-            except Exception:
-                pass
+            if prec != "day":
+                try:
+                    detail = fetch_url(full_url, timeout=10, retries=0).text()
+                    mdate = _extract_meta(detail, "PubDate")
+                    if mdate:
+                        dd, dp = parse_any_date(mdate)
+                        if dd:
+                            pub_date, prec, ev = dd, dp, "ndrc:meta-PubDate"
+                except Exception:
+                    pass
             records.append(
                 {
                     "title": title,
@@ -184,7 +185,7 @@ def fetch_nea_portal(target_kind: str, batch: str) -> tuple[list[dict[str, Any]]
             if um:
                 pub_date, prec = f"{um.group(1)}-{um.group(2)}-{um.group(3)}", "day"
                 ev = "nea:url-date"
-        if "nea.gov.cn" in urllib.parse.urlsplit(full_url).netloc.lower():
+        if prec != "day" and "nea.gov.cn" in urllib.parse.urlsplit(full_url).netloc.lower():
             try:
                 detail = fetch_url(full_url, timeout=10, retries=0).text()
                 mdate = _extract_meta(detail, "publishdate")
