@@ -1,0 +1,388 @@
+"""Research connectors: Crossref (fixed), OpenAlex, Europe PMC, Nature Energy RSS, Joule RSS."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import urllib.parse
+from typing import Any
+
+from radar import config
+from radar.connectors.base import ConnectorSpec, parse_any_date, parse_date_parts, parse_rss_items
+from radar.http_client import fetch_url
+from radar.storage import clean_text
+from radar.taxonomy import is_storage_relevant
+
+CROSSREF_QUERIES = [
+    ("li-all-solid", "all-solid-state lithium battery"),
+    ("li-other", "lithium-ion battery cathode electrolyte"),
+    ("other-solid", "all-solid-state sodium battery"),
+    ("flow", "redox flow battery electrolyte"),
+    ("solar-storage", "photovoltaic battery energy storage"),
+    ("physical", "pumped hydro compressed air energy storage"),
+    ("electrochemical", "sodium-ion battery energy storage"),
+    ("hydrogen", "hydrogen energy storage electrolyzer"),
+]
+
+OPENALEX_QUERIES = [
+    ("li-all-solid", "all-solid-state lithium battery"),
+    ("li-other", "lithium-ion battery quasi-solid gel"),
+    ("other-solid", "solid-state sodium battery"),
+    ("flow", "redox flow battery"),
+    ("physical", "compressed air pumped hydro energy storage"),
+    ("electrochemical", "sodium-ion battery"),
+]
+
+
+def _rebuild_openalex_abstract(inv_index: dict[str, list[int]] | None) -> str:
+    if not inv_index or not isinstance(inv_index, dict):
+        return ""
+    pos_map: dict[int, str] = {}
+    for word, positions in inv_index.items():
+        for p in positions:
+            if isinstance(p, int) and p < 200:
+                pos_map[p] = word
+    return " ".join(pos_map[k] for k in sorted(pos_map))[:700]
+
+
+def fetch_crossref(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Fixed Crossref connector: relevance sort, bounded date window, never uses 'created' as pub date."""
+    today = config.shanghai_now().date()
+    start = (today - dt.timedelta(days=max(window_days, 45))).isoformat()
+    until = today.isoformat()
+    records: list[dict[str, Any]] = []
+    candidates = 0
+    seen_dois: set[str] = set()
+    for suggested, term in CROSSREF_QUERIES:
+        params = urllib.parse.urlencode(
+            {
+                "query.title": term,
+                "rows": 8,
+                "filter": f"from-pub-date:{start},until-pub-date:{until},type:journal-article",
+                "sort": "relevance",
+                "select": "DOI,title,published,published-online,published-print,abstract,container-title,author,type",
+            }
+        )
+        resp = fetch_url("https://api.crossref.org/works?" + params, timeout=16, retries=1)
+        items = json.loads(resp.text()).get("message", {}).get("items", [])
+        candidates += len(items)
+        for it in items:
+            doi = (it.get("DOI") or "").strip().lower()
+            if not doi or doi in seen_dois:
+                continue
+            title = clean_text((it.get("title") or [""])[0])
+            abstract = clean_text(it.get("abstract") or "")[:700]
+            if not title or not is_storage_relevant(title, abstract):
+                continue
+            # Strictly exclude 'created' timestamp from impersonating publication date
+            pub_obj = it.get("published-online") or it.get("published-print") or it.get("published") or {}
+            parts = (pub_obj.get("date-parts") or [[]])[0]
+            pub_date, prec = parse_date_parts(parts)
+            ev = "crossref:published-online" if it.get("published-online") else ("crossref:published-print" if it.get("published-print") else "crossref:published")
+            journal = clean_text((it.get("container-title") or [""])[0])
+            seen_dois.add(doi)
+            records.append(
+                {
+                    "title": title,
+                    "url": "https://doi.org/" + urllib.parse.quote(doi, safe="/"),
+                    "doi": doi,
+                    "source": "Crossref" + (f" · {journal}" if journal else ""),
+                    "publisher": journal or "Crossref",
+                    "kind": "研究论文",
+                    "sub_kind": "journal-article",
+                    "category": suggested,
+                    "published_at": pub_date,
+                    "published_precision": prec,
+                    "date_quality": "verified" if pub_date else "unverified",
+                    "date_evidence": ev if pub_date else None,
+                    "summary": abstract or None,
+                    "region": "INTL",
+                    "language": "en",
+                    "credibility_tier": "S0",
+                    "verification_status": "verified" if pub_date else "metadata_only",
+                    "ingest_batch": batch,
+                }
+            )
+    return records, candidates
+
+
+def fetch_openalex(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    today = config.shanghai_now().date()
+    start = (today - dt.timedelta(days=max(window_days, 45))).isoformat()
+    until = today.isoformat()
+    records: list[dict[str, Any]] = []
+    candidates = 0
+    seen_dois: set[str] = set()
+    for suggested, term in OPENALEX_QUERIES:
+        q = {
+            "filter": f"title.search:{term},from_publication_date:{start},to_publication_date:{until}",
+            "sort": "publication_date:desc",
+            "per-page": 8,
+        }
+        if config.OPENALEX_API_KEY:
+            q["api_key"] = config.OPENALEX_API_KEY
+        url = "https://api.openalex.org/works?" + urllib.parse.urlencode(q)
+        resp = fetch_url(url, timeout=16, retries=1)
+        results = json.loads(resp.text()).get("results", [])
+        candidates += len(results)
+        for it in results:
+            title = clean_text(it.get("title") or "")
+            abstract = _rebuild_openalex_abstract(it.get("abstract_inverted_index"))
+            if not title or not is_storage_relevant(title, abstract):
+                continue
+            doi_url = it.get("doi") or ""
+            doi = re.sub(r"^https?://doi\.org/", "", doi_url, flags=re.I).strip().lower() or None
+            if doi and doi in seen_dois:
+                continue
+            link = doi_url or it.get("id") or ""
+            if not link:
+                continue
+            if doi:
+                seen_dois.add(doi)
+            pub_date, prec = parse_any_date(it.get("publication_date"))
+            src_info = (it.get("primary_location") or {}).get("source") or {}
+            journal = clean_text(src_info.get("display_name") or "")
+            is_preprint = (it.get("type") or "") == "preprint"
+            records.append(
+                {
+                    "title": title,
+                    "url": link,
+                    "doi": doi,
+                    "source": f"OpenAlex · {journal}" if journal else "OpenAlex",
+                    "publisher": journal or "OpenAlex",
+                    "kind": "研究论文",
+                    "sub_kind": "preprint" if is_preprint else (it.get("type") or "article"),
+                    "is_preprint": is_preprint,
+                    "category": suggested,
+                    "published_at": pub_date,
+                    "published_precision": prec,
+                    "date_quality": "verified" if pub_date else "unverified",
+                    "date_evidence": "openalex:publication_date" if pub_date else None,
+                    "summary": abstract or None,
+                    "region": "INTL",
+                    "language": "en",
+                    "credibility_tier": "S1" if is_preprint else "S0",
+                    "verification_status": "verified" if pub_date else "metadata_only",
+                    "ingest_batch": batch,
+                }
+            )
+    return records, candidates
+
+
+def fetch_europepmc(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    queries = [
+        ("li-all-solid", 'TITLE:"all-solid-state lithium battery"'),
+        ("li-other", 'TITLE:"solid-state lithium battery"'),
+        ("flow", 'TITLE:"redox flow battery"'),
+    ]
+    records: list[dict[str, Any]] = []
+    candidates = 0
+    seen: set[str] = set()
+    for suggested, qstr in queries:
+        url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" + urllib.parse.urlencode(
+            {"query": qstr, "format": "json", "pageSize": 10, "sort": "P_PDATE_D desc"}
+        )
+        resp = fetch_url(url, timeout=16, retries=1)
+        results = json.loads(resp.text()).get("resultList", {}).get("result", [])
+        candidates += len(results)
+        for it in results:
+            title = clean_text(it.get("title") or "")
+            if not title or not is_storage_relevant(title):
+                continue
+            doi = (it.get("doi") or "").strip().lower() or None
+            key = doi or title.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            pub_date, prec = parse_any_date(it.get("firstPublicationDate"))
+            is_preprint = (it.get("source") or "") == "PPR"
+            link = f"https://doi.org/{urllib.parse.quote(doi, safe='/')}" if doi else f"https://europepmc.org/article/{it.get('source','')}/{it.get('id','')}"
+            journal = clean_text(it.get("journalTitle") or it.get("bookOrReportDetails", {}).get("publisher") or "Europe PMC")
+            records.append(
+                {
+                    "title": title,
+                    "url": link,
+                    "doi": doi,
+                    "source": f"Europe PMC · {journal}",
+                    "publisher": journal,
+                    "kind": "研究论文",
+                    "sub_kind": "preprint" if is_preprint else "journal-article",
+                    "is_preprint": is_preprint,
+                    "category": suggested,
+                    "published_at": pub_date,
+                    "published_precision": prec,
+                    "date_quality": "verified" if pub_date else "unverified",
+                    "date_evidence": "europepmc:firstPublicationDate" if pub_date else None,
+                    "region": "INTL",
+                    "language": "en",
+                    "credibility_tier": "S1" if is_preprint else "S0",
+                    "verification_status": "verified" if pub_date else "metadata_only",
+                    "ingest_batch": batch,
+                }
+            )
+    return records, candidates
+
+
+def _fetch_journal_rss(url: str, name: str, batch: str) -> tuple[list[dict[str, Any]], int]:
+    resp = fetch_url(url, timeout=16, retries=1)
+    entries = parse_rss_items(resp.text())
+    records: list[dict[str, Any]] = []
+    for e in entries:
+        if not is_storage_relevant(e["title"], e["summary"]):
+            continue
+        pub_date, prec = parse_any_date(e["pub_raw"])
+        doi = e["doi"]
+        link = f"https://doi.org/{urllib.parse.quote(doi, safe='/')}" if doi else e["url"]
+        records.append(
+            {
+                "title": e["title"],
+                "url": link,
+                "doi": doi,
+                "source": name,
+                "publisher": name,
+                "kind": "研究论文",
+                "sub_kind": "journal-rss",
+                "published_at": pub_date,
+                "published_precision": prec,
+                "date_quality": "verified" if pub_date else "unverified",
+                "date_evidence": f"{name}:rss-date" if pub_date else None,
+                "summary": e["summary"] or None,
+                "region": "INTL",
+                "language": "en",
+                "credibility_tier": "S0",
+                "verification_status": "verified" if pub_date else "metadata_only",
+                "ingest_batch": batch,
+            }
+        )
+    return records, len(entries)
+
+
+def fetch_nature_energy(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Nature Energy via official Crossref Journal ISSN API (2058-7546), avoiding RSS Client Challenge."""
+    today = config.shanghai_now().date()
+    start = (today - dt.timedelta(days=max(window_days, 90))).isoformat()
+    until = today.isoformat()
+    params = urllib.parse.urlencode(
+        {
+            "filter": f"from-pub-date:{start},until-pub-date:{until}",
+            "sort": "published",
+            "order": "desc",
+            "rows": 25,
+            "select": "DOI,title,published,published-online,published-print,abstract,type",
+        }
+    )
+    resp = fetch_url("https://api.crossref.org/journals/2058-7546/works?" + params, timeout=18, retries=1)
+    entries = json.loads(resp.text()).get("message", {}).get("items", [])
+    records: list[dict[str, Any]] = []
+    seen_dois: set[str] = set()
+    for it in entries:
+        doi = (it.get("DOI") or "").strip().lower()
+        if not doi or doi in seen_dois:
+            continue
+        title = clean_text((it.get("title") or [""])[0])
+        abstract = clean_text(it.get("abstract") or "")[:700]
+        if not title or not is_storage_relevant(title, abstract):
+            continue
+        # Strictly exclude 'created' timestamp from impersonating publication date
+        pub_obj = it.get("published-online") or it.get("published-print") or it.get("published") or {}
+        parts = (pub_obj.get("date-parts") or [[]])[0]
+        pub_date, prec = parse_date_parts(parts)
+        ev = (
+            "crossref-issn:published-online"
+            if it.get("published-online")
+            else ("crossref-issn:published-print" if it.get("published-print") else "crossref-issn:published")
+        )
+        seen_dois.add(doi)
+        records.append(
+            {
+                "title": title,
+                "url": "https://doi.org/" + urllib.parse.quote(doi, safe="/"),
+                "doi": doi,
+                "source": "Nature Energy",
+                "publisher": "Nature Energy",
+                "kind": "研究论文",
+                "sub_kind": it.get("type") or "journal-article",
+                "published_at": pub_date,
+                "published_precision": prec,
+                "date_quality": "verified" if pub_date else "unverified",
+                "date_evidence": ev if pub_date else None,
+                "summary": abstract or None,
+                "region": "INTL",
+                "language": "en",
+                "credibility_tier": "S0",
+                "verification_status": "verified" if pub_date else "metadata_only",
+                "ingest_batch": batch,
+            }
+        )
+    return records, len(entries)
+
+
+def fetch_arxiv_rss(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    """arXiv official daily RSS feeds (cond-mat.mtrl-sci & physics.chem-ph) for preprints (is_preprint=1)."""
+    feeds = [
+        ("cond-mat.mtrl-sci", "https://rss.arxiv.org/rss/cond-mat.mtrl-sci"),
+        ("physics.chem-ph", "https://rss.arxiv.org/rss/physics.chem-ph"),
+    ]
+    records: list[dict[str, Any]] = []
+    candidates = 0
+    seen: set[str] = set()
+    ok_calls = 0
+    last_err: Exception | None = None
+    for cat, feed_url in feeds:
+        try:
+            resp = fetch_url(feed_url, timeout=18, retries=1)
+            entries = parse_rss_items(resp.text())
+            ok_calls += 1
+        except Exception as exc:
+            last_err = exc
+            continue
+        candidates += len(entries)
+        for e in entries:
+            title = e["title"]
+            summary = re.sub(r"^arXiv:[^\s]+\s+Announce Type:[^\n]*Abstract:\s*", "", e["summary"] or "", flags=re.I).strip()
+            if re.search(r"superconduct|electride|eom-cc|coupled[- ]cluster", f"{title} {summary}", re.I):
+                continue
+            if not is_storage_relevant(title, summary) or not re.search(r"batter|energy[- ]storage|supercapacitor|redox[- ]flow|solid[- ]state.*(?:electrolyte|battery|cathode|anode)|li[- ]ion|li[- ]metal|na[- ]ion", title, re.I):
+                continue
+            link = e["url"].split("?")[0]
+            if link in seen:
+                continue
+            seen.add(link)
+            pub_date, prec = parse_any_date(e["pub_raw"])
+            records.append(
+                {
+                    "title": title,
+                    "url": link,
+                    "doi": e["doi"],
+                    "source": f"arXiv · {cat}",
+                    "publisher": "arXiv",
+                    "kind": "研究论文",
+                    "sub_kind": "preprint",
+                    "is_preprint": True,
+                    "published_at": pub_date,
+                    "published_precision": prec,
+                    "date_quality": "verified" if pub_date else "unverified",
+                    "date_evidence": "arxiv:rss-pubDate" if pub_date else None,
+                    "summary": summary[:700] or None,
+                    "region": "INTL",
+                    "language": "en",
+                    "credibility_tier": "S1",
+                    "access_status": "open",
+                    "verification_status": "verified" if pub_date else "metadata_only",
+                    "ingest_batch": batch,
+                }
+            )
+    if ok_calls == 0 and last_err is not None:
+        raise last_err
+    return records, candidates
+
+
+def get_research_connectors() -> list[ConnectorSpec]:
+    return [
+        ConnectorSpec("crossref", "Crossref · 科研论文", "研究论文", "https://api.crossref.org/works", "en", "INTL", "API", "S0", fetch_crossref),
+        ConnectorSpec("openalex", "OpenAlex · 科研论文", "研究论文", "https://api.openalex.org/works", "en", "INTL", "API", "S0", fetch_openalex),
+        ConnectorSpec("europepmc", "Europe PMC · 论文与预印本", "研究论文", "https://www.ebi.ac.uk/europepmc/webservices/rest/search", "en", "INTL", "API", "S0", fetch_europepmc),
+        ConnectorSpec("nature_energy", "Nature Energy · 期刊(Crossref ISSN)", "研究论文", "https://api.crossref.org/journals/2058-7546/works", "en", "INTL", "API", "S0", fetch_nature_energy),
+        ConnectorSpec("joule_rss", "Joule · 期刊RSS", "研究论文", "https://www.cell.com/joule/current.rss", "en", "INTL", "RSS", "S0", lambda w, b: _fetch_journal_rss("https://www.cell.com/joule/current.rss", "Joule", b)),
+        ConnectorSpec("arxiv_rss", "arXiv · 材料与电化学预印本RSS", "研究论文", "https://rss.arxiv.org/rss/cond-mat.mtrl-sci", "en", "INTL", "RSS", "S1", fetch_arxiv_rss),
+    ]

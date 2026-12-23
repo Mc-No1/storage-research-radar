@@ -1,0 +1,127 @@
+name: Daily Refresh & Deploy GitHub Pages
+
+on:
+  push:
+    branches: ["main", "master"]
+  schedule:
+    # 00:00 UTC = 08:00 Asia/Shanghai
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      skip_refresh:
+        description: "Skip live ingestion and only re-export/deploy existing SQLite snapshot"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+env:
+  RADAR_DISABLE_SCHEDULE: "1"
+  RADAR_ALLOW_BENCHMARK_NET: "0"
+  TZ: "Asia/Shanghai"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run daily incremental ingestion (scheduled or manual)
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.skip_refresh)
+        run: |
+          set +e
+          python server.py --refresh > /tmp/refresh_result.json
+          rc=$?
+          set -e
+          python server.py --checkpoint
+          python - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path("/tmp/refresh_result.json")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary:
+              raise SystemExit(0)
+          lines = ["## Daily Refresh Summary", ""]
+          try:
+              data = json.loads(p.read_text(encoding="utf-8"))
+              results = data.get("results") or []
+              ok_n = data.get("succeeded", sum(1 for r in results if r.get("ok")))
+              fail_n = data.get("failed", len(results) - ok_n)
+              attempted = data.get("attempted", len(results))
+              inserted = data.get("inserted_total", 0)
+              lines.append(f"- Sources OK: **{ok_n}/{attempted}** (Failed: **{fail_n}**, New inserted: **{inserted}**)")
+              lines.append("")
+              if fail_n:
+                  lines.append("| Source | Status | Error |")
+                  lines.append("| :--- | :--- | :--- |")
+                  for r in results:
+                      if not r.get("ok"):
+                          err = str(r.get("error") or "").replace("|", "/").replace("\n", " ")[:120]
+                          lines.append(f"| {r.get('source_id')} | `{r.get('status_code')}` | {err} |")
+          except Exception as exc:
+              lines.append(f"- Could not parse refresh_result.json: `{exc}`")
+          with open(summary, "a", encoding="utf-8") as f:
+              f.write("\n".join(lines) + "\n")
+          PY
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::server.py --refresh exited with code $rc; continuing to publish retained snapshot."
+          fi
+
+      - name: Commit updated SQLite snapshot back to repository
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.skip_refresh)
+        run: |
+          if [ ! -f data/radar.sqlite3 ]; then
+            echo "No data/radar.sqlite3 found, skipping commit."
+            exit 0
+          fi
+          git add data/radar.sqlite3
+          if git diff --cached --quiet; then
+            echo "No SQLite changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(data): daily refresh [skip ci]"
+          if ! git push; then
+            echo "::warning::Could not push updated data/radar.sqlite3; Pages will still deploy from this run."
+          fi
+
+      - name: Export static snapshot site for GitHub Pages
+        run: |
+          python server.py --export-static dist/pages
+          ls -lh dist/pages dist/pages/data
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/pages
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

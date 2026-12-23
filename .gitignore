@@ -1,0 +1,11 @@
+data/backups/
+data/*.sqlite3-wal
+data/*.sqlite3-shm
+dist/
+.taste-skill/
+_baseline_archive/
+__pycache__/
+*.pyc
+.env
+.DS_Store
+*.zip

@@ -1,0 +1,74 @@
+"""Static snapshot exporter for GitHub Pages and serverless hosting."""
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+from radar import VERSION, config
+from radar.storage import build_categories_payload, export_all_items, get_status
+
+WEB_DIR = config.ROOT / "web"
+STATIC_ASSETS = ("tokens.css", "style.css", "app.js")
+STATIC_META_TAG = '<meta name="radar-mode" content="static">'
+
+
+def _write_json(path: Path, payload: Any) -> int:
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    path.write_bytes(data)
+    return len(data)
+
+
+def export_static_site(
+    out_dir: Path,
+    *,
+    db_path: Path | None = None,
+    web_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Export frontend assets plus precomputed JSON snapshots for GitHub Pages."""
+    src_web = web_dir or WEB_DIR
+    dest = Path(out_dir)
+    data_dir = dest / "data"
+    if dest.exists():
+        shutil.rmtree(dest)
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    for name in STATIC_ASSETS:
+        shutil.copy2(src_web / name, dest / name)
+
+    html = (src_web / "index.html").read_text(encoding="utf-8")
+    marker = '<meta name="theme-color" content="#f8f8f6">'
+    if STATIC_META_TAG not in html:
+        if marker in html:
+            html = html.replace(marker, f"{marker}\n  {STATIC_META_TAG}", 1)
+        elif "</head>" in html:
+            html = html.replace("</head>", f"  {STATIC_META_TAG}\n</head>", 1)
+    (dest / "index.html").write_text(html, encoding="utf-8")
+    (dest / ".nojekyll").write_text("", encoding="utf-8")
+
+    exported_at = config.utcnow_iso()
+    categories = build_categories_payload(db_path=db_path)
+    status = get_status(refresh_running=False, db_path=db_path)
+    status["static_mode"] = True
+    status["exported_at"] = exported_at
+    status["version"] = VERSION
+    items = export_all_items(db_path=db_path)
+
+    total_bytes = 0
+    total_bytes += _write_json(data_dir / "categories.json", categories)
+    total_bytes += _write_json(data_dir / "status.json", status)
+    total_bytes += _write_json(
+        data_dir / "items.json",
+        {"exported_at": exported_at, "total": len(items), "items": items},
+    )
+    return {
+        "ok": True,
+        "out_dir": str(dest),
+        "total": len(items),
+        "verified_dates": status.get("verified_dates", 0),
+        "sources_total": len(status.get("sources") or []),
+        "sources_ok": sum(1 for s in (status.get("sources") or []) if s.get("ok")),
+        "data_bytes": total_bytes,
+        "exported_at": exported_at,
+    }

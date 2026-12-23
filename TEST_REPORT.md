@@ -1,0 +1,58 @@
+# 储能研究雷达 v2.0｜测试与验收报告（TEST_REPORT.md）
+
+- 执行时间：2026-12-23（CST, UTC+8）
+- 执行环境：Windows / Python 3.13.12 / SQLite 3.50.4 / Node v26.13.1
+- 结论总览：自动化单元测试、真实外网回填采集、去重幂等刷新、实时 HTTP API 端到端检验与 JS 语法检查**全部通过**；图形界面 Chrome 桌面/移动端点击验收因本机未开启 Chrome 远程调试（缺少 `DevToolsActivePort`）**未执行**；云端生产部署与 24 小时自然到点触发**未执行**。
+
+## 一、自动化单元与集成测试（17/17 PASS）
+
+命令：`python -m unittest discover -s tests -v`  
+结果：`Ran 17 tests in 3.352s | OK`（新增 `test_prune_stale_source_runs_preserves_items` 验证清理已下线连接器状态绝不删除历史条目）
+
+覆盖范围：
+- `tests/test_taxonomy.py`：严格锂电全固态/非全固态/半固态/准固态/凝胶/全固态锂硫/液态锂硫/非锂固态钠镁/模糊固态（`unverified`）、政策状态（征求意见稿≠已生效）、项目阶段（计划建设≠投产）、发改委文号提取（含 `发改办能源〔2026〕814号`）、储能容量提取（含 `GWh`/`MWh`/`2,000MWh`/`1GW / 5,000MWh`）、日期精度与未来年份拦截。
+- `tests/test_storage_and_migration.py`：DOI/URL/公文字号分层去重与多出处聚合、正交筛选不清空政策、`LIKE ESCAPE '\\'` 转义、日期排序（已核验优先/未核实置底）、v1 旧基线 SQLite 无损迁移、在线备份与删除后回滚恢复演练。
+- `tests/test_pipeline_resilience.py`：403/超时/空 HTML 故障注入（HTTP 200 零候选必报 `parse_failed`、历史政策不丢失、正常源继续入库）、持久化调度防重启重复触发、并发锁拦截。
+- `tests/test_api_and_security.py`：公开 API、安全响应头（CSP/XFO/nosniff）、未授权 403 拦截、备份接口、SSRF 防护（含 `RADAR_ALLOW_BENCHMARK_NET=1` 下依然拦截 `127.0.0.1`、`169.254.169.254`、`10.0.0.1`、`192.168.1.1`）。
+
+## 二、真实外网全量回填与质量核验
+
+1. **回填数据总量**：去重总计 **478 条**（`研究论文` 112、`市场报告` 12、`政策文件` 37、`产业动态` 317）；`date_quality='verified'` **477 条**，`'unverified'` **1 条**。
+2. **技术多标签分布**（跨标签可重复计数）：`general` 317、`long-duration` 32、`flow` 29、`li-other` 24、`li-all-solid` 21、`electrochemical` 20、`physical` 19、`solar-storage` 9、`other-solid` 8、`hydrogen` 6。
+3. **锂电二级分类全量审计**：`li-all-solid` 共 **21 条**，正则与人工抽检**零半固态、准固态、凝胶、非锂固态误入**；模糊固态锂电 **14 条**准确标记 `solid_state_status='unverified'`（前端显示“全固态未确认”）。
+4. **重复增量刷新幂等验证**：
+   - `gov_cn_json`：`cand=1121 ins=0 dup=9`（`success_zero_new`）
+   - `cnesa_projects`：`cand=6 ins=0 dup=6`（`success_zero_new`）
+   - `irena_publications`：`cand=32 ins=0 dup=3`（`success_zero_new`）
+   - `nature_energy_rss`：复抓触发 `Client Challenge` 后准确记为 `access_denied`，保留首抓入库的 2 条记录。
+5. **实测中发现并修复的真实 Bug（7 项）**：
+   1. `DOC_NUMBER_RE` 漏“改”字导致 `发改办能源〔2026〕814号` 截断 → 已修复并补单测。
+   2. `connect()` 未自动 `close()` 导致 Windows `WinError 32` 句柄泄漏 → 已改为 `@contextlib.contextmanager`。
+   3. 本地 TUN Fake-IP（`198.18.0.0/15`, `2001:2::/48`）被 SSRF 误拦截 → 新增仅开发期显式 opt-in 的 `RADAR_ALLOW_BENCHMARK_NET=1`，生产仍严格拦截。
+   4. `ndrc_policies` 全子列表失败时静默吞错 → 已修复为全失败时抛出真实异常。
+   5. IRENA 对 `Accept-Language: zh-CN` 返回 403 → 已改为 `en-US,en;q=0.9`，实测恢复 200（32 个报告卡片）。
+   6. `CAPACITY_RE` 将 `GWh/MWh` 截为 `GW/MW` 且截断千分位逗号（如 `2,000MWh`→`000MWh`）→ 已修复并重算修复 114 条存量记录（97 条单位 + 17 条千分位）。
+   7. `parse_any_date` 提前命中 `Dec 2026` 将 RFC 2822 日期截断为月精度 → 已调整 RFC 2822 优先，并修复存量欧盟记录为 `2026-12-22`。
+
+## 三、实时 HTTP API 端到端检验与前端静态校验
+
+- `node --check web/app.js`：`exit=0`（零语法错误）。
+- 本地服务 `http://127.0.0.1:8080/` 实测：
+  - `GET /api/health` → `200`（含 CSP 与 `X-Content-Type-Options: nosniff`）
+  - `GET /api/categories` → 四类计数 `研究论文=112, 市场报告=12, 政策文件=37, 产业动态=317`
+  - 正交回归：`GET /api/items?kind=政策文件&tech=li-all-solid` → `total=0, kind_total=37`；清除 `tech` 后 `GET /api/items?kind=政策文件` → `total=37`
+  - 搜索与排序：`q=储能` → 16 条，`q=solid-state` → 39 条；`sort=published` 首条 `2026-12-22`，`sort=fetched` 首条 `2026-12-22T17:49:48+00:00`
+  - 静态资源 `/`、`app.js`、`style.css` 均 `200`；`POST /api/backup` 鉴权通过并生成 `radar_20261223_015140.sqlite3`；错误 Token 触发 `403`。
+
+## 五、数据源出错修复复验（v2.0.1，2026-12-23 08:23 CST）
+
+- `nature_energy`（Crossref ISSN `2058-7546`）：`ok=true | success_with_new_items | cand=25 ins=3 dup=2 (9381ms)`
+- `oecd_iea_reports`（Crossref Prefix `10.1787`）：`ok=true | success_with_new_items | cand=24 ins=4 dup=0 (15697ms)`
+- 自动清理 2 条已替换旧连接器 `source_runs` 残留记录，未删除任何 `items`。
+- 实时 `GET http://127.0.0.1:8080/api/status` 返回：**TOTAL=485 | VERIFIED_DATES=484 | 产业动态=317, 市场报告=16, 政策文件=37, 研究论文=115 | HEALTH=20/20 OK, 0 FAIL**。
+
+## 四、未执行 / 因外部条件受阻的验收项
+
+1. **真实 Chrome 桌面端（1280×800）与移动端（390×844）图形界面点击验收**：**因外部条件受阻（未执行）**。原因：本机 Chrome 未开启远程调试，`%LOCALAPPDATA%\Google\Chrome\User Data\DevToolsActivePort` 不存在。用户醒来后在 Chrome 打开 `chrome://inspect/#remote-debugging` 开启远程调试即可立即补测。
+2. **云端生产部署与 HTTPS 外网可访问地址**：**未执行**（本地无 `vercel`/`gh` CLI 与部署凭证）。
+3. **每日北京时间 08:00 无人值守自然到点跨日触发**：**已实现未端到端验证**（调度逻辑与持久化防重触发单测通过，但未做 24 小时挂机实测）。

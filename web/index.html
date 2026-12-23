@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8f8f6">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23145345'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23f8f8f6' stroke-width='2.2'/%3E%3Ccircle cx='16' cy='16' r='2.8' fill='%23f8f8f6'/%3E%3C/svg%3E">
+  <meta name="description" content="全球储能研究论文、市场报告、政策文件与产业动态情报平台">
+  <title>储能研究雷达 · Storage Research Radar</title>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" aria-label="主导航与技术筛选">
+      <a class="brand" href="./" aria-label="储能研究雷达首页">
+        <strong>储能研究雷达</strong>
+        <small>全球储能科研与产业情报</small>
+      </a>
+
+      <div class="nav-section">
+        <div class="nav-section-title">内容板块</div>
+        <nav id="kind-nav" class="nav-list" aria-label="内容板块"></nav>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-title">技术路线</div>
+        <div id="tech-all-nav" class="nav-list"></div>
+        <button type="button" class="tree-toggle" id="li-tree-toggle" aria-expanded="true">
+          <span>锂电池</span>
+          <span id="li-tree-arrow" class="chevron" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+        </button>
+        <div id="lithium-nav" class="nav-list sub"></div>
+        <div id="other-nav" class="nav-list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button type="button" class="health-row" id="status-btn" aria-label="查看数据源健康状态">
+          <span class="health-dot" aria-hidden="true"></span>
+          <span class="health-copy">
+            <strong id="source-count">—</strong>
+            <small>每日 08:00 更新</small>
+          </span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="mobile-brand-bar">
+          <a class="brand-inline" href="./">储能研究雷达</a>
+          <div class="mobile-top-actions">
+            <button type="button" class="text-btn" id="mobile-status-btn">来源</button>
+            <button type="button" class="icon-btn" id="mobile-filter-toggle" aria-expanded="false" aria-controls="topbar-actions" aria-label="展开筛选选项">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <path d="M4 6h16M7 12h10M10 18h4"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <label class="search-field">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <circle cx="11" cy="11" r="7.5"/>
+            <path d="m20.5 20.5-3.8-3.8"/>
+          </svg>
+          <input type="search" id="q" placeholder="搜索主题、机构、文号或 DOI" autocomplete="off" aria-label="搜索资讯">
+          <kbd class="kbd" aria-hidden="true">⌘K</kbd>
+        </label>
+
+        <div class="topbar-actions" id="topbar-actions">
+          <select id="kind" class="mobile-only" aria-label="资讯类型"></select>
+          <select id="category" class="mobile-only" aria-label="技术分类"></select>
+          <select id="region" aria-label="地区">
+            <option value="">全部地区</option>
+            <option value="CN">中国</option>
+            <option value="US">美国</option>
+            <option value="EU">欧盟</option>
+            <option value="INTL">国际</option>
+          </select>
+          <select id="sort" aria-label="排序方式">
+            <option value="published">最新发表</option>
+            <option value="fetched">最近收录</option>
+          </select>
+          <button type="button" class="icon-btn" id="bookmarks-btn" aria-pressed="false" title="我的收藏" aria-label="我的收藏"></button>
+          <button type="button" class="icon-btn" id="theme-btn" title="切换深浅主题" aria-label="切换深浅主题"></button>
+          <button type="button" class="icon-btn" id="refresh-btn" title="重新加载" aria-label="重新加载数据">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+              <path d="M21 3v6h-6"/>
+            </svg>
+          </button>
+          <button type="button" class="text-btn clear-btn" id="reset-btn" hidden>清除筛选</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div id="health-banner" class="health-banner" role="status" hidden></div>
+
+        <section class="scope-header" aria-label="当前筛选范围">
+          <div class="scope-top">
+            <div class="scope-title">
+              <h1 id="page-title">全部资讯</h1>
+              <span id="results-count" class="scope-meta" role="status" aria-atomic="true">—</span>
+            </div>
+            <div id="active-filters" class="active-filters" aria-label="当前筛选条件"></div>
+          </div>
+
+          <div class="share-strip" id="share-strip" aria-label="四大板块分布与快捷切换"></div>
+          <div class="share-track" id="share-track" aria-hidden="true"></div>
+        </section>
+
+        <div class="ledger-head" aria-hidden="true">
+          <span>发布日期</span>
+          <span>标题、来源与核验信息</span>
+          <span>操作</span>
+        </div>
+
+        <div id="cards" class="ledger" aria-live="polite">
+          <div class="empty">正在读取最新情报…</div>
+        </div>
+
+        <button type="button" id="more-btn" class="more-btn" hidden>加载更多</button>
+
+        <footer class="footer">
+          <span>储能研究雷达 · 共 <strong id="total-count">—</strong> 条去重情报，<strong id="verified-date-count">—</strong> 条日期已核验</span>
+          <span id="last-success">—</span>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="status-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head">
+      <div>
+        <h3 id="dialog-title">数据源健康监控</h3>
+        <p id="last-attempt" class="dialog-meta">—</p>
+      </div>
+      <button type="button" id="close-dialog" class="icon-btn" aria-label="关闭">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <div id="status-summary" class="status-grid"></div>
+    <div id="status-content" class="source-list"></div>
+  </dialog>
+
+  <script src="./app.js"></script>
+</body>
+</html>
