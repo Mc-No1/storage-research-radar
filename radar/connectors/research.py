@@ -257,21 +257,71 @@ def _fetch_journal_rss(url: str, name: str, batch: str) -> tuple[list[dict[str, 
     return records, len(entries)
 
 
-def fetch_nature_energy(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
-    """Nature Energy via official Crossref Journal ISSN API (2058-7546), avoiding RSS Client Challenge."""
-    today = config.shanghai_now().date()
-    start = (today - dt.timedelta(days=max(window_days, 90))).isoformat()
-    until = today.isoformat()
+def _fetch_nature_energy_openalex(batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Primary fast channel for Nature Energy via OpenAlex ISSN 2058-7546."""
+    q: dict[str, Any] = {
+        "filter": "primary_location.source.issn:2058-7546",
+        "sort": "publication_date:desc",
+        "per-page": 25,
+    }
+    if config.OPENALEX_API_KEY:
+        q["api_key"] = config.OPENALEX_API_KEY
+    resp = fetch_url("https://api.openalex.org/works?" + urllib.parse.urlencode(q), timeout=16, retries=1)
+    entries = json.loads(resp.text()).get("results", [])
+    records: list[dict[str, Any]] = []
+    seen_dois: set[str] = set()
+    for it in entries:
+        if (it.get("type") or "").lower() in ("erratum", "paratext"):
+            continue
+        title = clean_text(it.get("title") or "")
+        abstract = _rebuild_openalex_abstract(it.get("abstract_inverted_index"))
+        if not title or not is_storage_relevant(title, abstract):
+            continue
+        doi_url = it.get("doi") or ""
+        doi = re.sub(r"^https?://doi\.org/", "", doi_url, flags=re.I).strip().lower() or None
+        if doi and doi in seen_dois:
+            continue
+        link = doi_url or it.get("id") or ""
+        if not link:
+            continue
+        if doi:
+            seen_dois.add(doi)
+        pub_date, prec = parse_any_date(it.get("publication_date"))
+        records.append(
+            {
+                "title": title,
+                "url": link,
+                "doi": doi,
+                "source": "Nature Energy",
+                "publisher": "Nature Energy",
+                "kind": "研究论文",
+                "sub_kind": it.get("type") or "journal-article",
+                "published_at": pub_date,
+                "published_precision": prec,
+                "date_quality": "verified" if pub_date else "unverified",
+                "date_evidence": "openalex-issn:publication_date" if pub_date else None,
+                "summary": abstract or None,
+                "region": "INTL",
+                "language": "en",
+                "credibility_tier": "S0",
+                "verification_status": "verified" if pub_date else "metadata_only",
+                "ingest_batch": batch,
+            }
+        )
+    return records, len(entries)
+
+
+def _fetch_nature_energy_crossref(batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Secondary Nature Energy channel via Crossref Journal ISSN API (2058-7546)."""
     params = urllib.parse.urlencode(
         {
-            "filter": f"from-pub-date:{start},until-pub-date:{until}",
             "sort": "published",
             "order": "desc",
             "rows": 25,
             "select": "DOI,title,published,published-online,published-print,abstract,type",
         }
     )
-    resp = fetch_url("https://api.crossref.org/journals/2058-7546/works?" + params, timeout=18, retries=1)
+    resp = fetch_url("https://api.crossref.org/journals/2058-7546/works?" + params, timeout=25, retries=1)
     entries = json.loads(resp.text()).get("message", {}).get("items", [])
     records: list[dict[str, Any]] = []
     seen_dois: set[str] = set()
@@ -315,6 +365,25 @@ def fetch_nature_energy(window_days: int, batch: str) -> tuple[list[dict[str, An
             }
         )
     return records, len(entries)
+
+
+def fetch_nature_energy(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Nature Energy via OpenAlex ISSN API (fast primary), Crossref ISSN API, and official RDF/RSS fallback."""
+    channels = (
+        _fetch_nature_energy_openalex,
+        _fetch_nature_energy_crossref,
+        lambda b: _fetch_journal_rss("https://www.nature.com/nenergy.rss", "Nature Energy", b),
+    )
+    errors: list[Exception] = []
+    for fn in channels:
+        try:
+            records, candidates = fn(batch)
+            if candidates > 0:
+                return records, candidates
+            errors.append(RuntimeError(f"{getattr(fn, '__name__', 'rss')} returned 0 candidates"))
+        except Exception as exc:
+            errors.append(exc)
+    raise errors[0] if errors else RuntimeError("Nature Energy all channels failed")
 
 
 def fetch_arxiv_rss(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
@@ -382,7 +451,7 @@ def get_research_connectors() -> list[ConnectorSpec]:
         ConnectorSpec("crossref", "Crossref · 科研论文", "研究论文", "https://api.crossref.org/works", "en", "INTL", "API", "S0", fetch_crossref),
         ConnectorSpec("openalex", "OpenAlex · 科研论文", "研究论文", "https://api.openalex.org/works", "en", "INTL", "API", "S0", fetch_openalex),
         ConnectorSpec("europepmc", "Europe PMC · 论文与预印本", "研究论文", "https://www.ebi.ac.uk/europepmc/webservices/rest/search", "en", "INTL", "API", "S0", fetch_europepmc),
-        ConnectorSpec("nature_energy", "Nature Energy · 期刊(Crossref ISSN)", "研究论文", "https://api.crossref.org/journals/2058-7546/works", "en", "INTL", "API", "S0", fetch_nature_energy),
+        ConnectorSpec("nature_energy", "Nature Energy · 期刊(OpenAlex/Crossref/RSS)", "研究论文", "https://api.openalex.org/works?filter=primary_location.source.issn:2058-7546", "en", "INTL", "API(备Crossref/RSS)", "S0", fetch_nature_energy),
         ConnectorSpec("joule_rss", "Joule · 期刊RSS", "研究论文", "https://www.cell.com/joule/current.rss", "en", "INTL", "RSS", "S0", lambda w, b: _fetch_journal_rss("https://www.cell.com/joule/current.rss", "Joule", b)),
         ConnectorSpec("arxiv_rss", "arXiv · 材料与电化学预印本RSS", "研究论文", "https://rss.arxiv.org/rss/cond-mat.mtrl-sci", "en", "INTL", "RSS", "S1", fetch_arxiv_rss),
     ]

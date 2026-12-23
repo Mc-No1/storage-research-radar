@@ -20,8 +20,61 @@ BROWSER_UA = (
 )
 
 
-def fetch_irena_publications(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
-    """Parse IRENA structured publication cards retaining exact Month YYYY precision."""
+def _fetch_irena_rss(batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Primary IRENA connector using official Publications RSS 2.0 (day precision + abstracts)."""
+    from radar.connectors.base import parse_rss_items
+
+    url = "https://www.irena.org/iapi/rssfeed/Publications"
+    resp = fetch_url(
+        url,
+        timeout=18,
+        retries=1,
+        headers={
+            "User-Agent": BROWSER_UA,
+            "Accept": "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
+    entries = parse_rss_items(resp.text())
+    records: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for e in entries:
+        title = e["title"]
+        summary = (e["summary"] or "").strip()
+        if not title or not is_storage_relevant(title, summary, allow_policy_indirect=True):
+            continue
+        link = e["url"].split("?")[0]
+        if link in seen_urls:
+            continue
+        seen_urls.add(link)
+        pub_date, prec = parse_any_date(e["pub_raw"])
+        is_zh = link.endswith("-ZH") or bool(re.search(r"[\u4e00-\u9fff]", title))
+        records.append(
+            {
+                "title": title,
+                "url": link,
+                "source": "IRENA · 国际可再生能源署",
+                "publisher": "IRENA",
+                "kind": "市场报告",
+                "sub_kind": "official-report",
+                "published_at": pub_date,
+                "published_precision": prec,
+                "date_quality": "verified" if pub_date else "unverified",
+                "date_evidence": "irena:rss-pubDate" if pub_date else None,
+                "summary": summary[:700] or None,
+                "region": "INTL",
+                "language": "zh" if is_zh else "en",
+                "credibility_tier": "S0",
+                "access_status": "open",
+                "verification_status": "verified" if pub_date else "metadata_only",
+                "ingest_batch": batch,
+            }
+        )
+    return records, len(entries)
+
+
+def _fetch_irena_html(batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Fallback IRENA HTML card parser retaining exact Month YYYY precision."""
     url = "https://www.irena.org/Publications"
     resp = fetch_url(
         url,
@@ -70,6 +123,20 @@ def fetch_irena_publications(window_days: int, batch: str) -> tuple[list[dict[st
             }
         )
     return records, len(blocks)
+
+
+def fetch_irena_publications(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    """IRENA publications via official RSS 2.0 with HTML card fallback."""
+    errors: list[Exception] = []
+    for fn in (_fetch_irena_rss, _fetch_irena_html):
+        try:
+            records, candidates = fn(batch)
+            if candidates > 0:
+                return records, candidates
+            errors.append(RuntimeError(f"{fn.__name__} returned 0 candidates"))
+        except Exception as exc:
+            errors.append(exc)
+    raise errors[0] if errors else RuntimeError("IRENA all channels failed")
 
 
 def fetch_osti_reports(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
@@ -298,7 +365,7 @@ def fetch_eia_today_rss(window_days: int, batch: str) -> tuple[list[dict[str, An
 
 def get_report_connectors() -> list[ConnectorSpec]:
     return [
-        ConnectorSpec("irena_publications", "IRENA · 国际可再生能源署报告", "市场报告", "https://www.irena.org/Publications", "en/zh", "INTL", "HTML卡片解析", "S0", fetch_irena_publications),
+        ConnectorSpec("irena_publications", "IRENA · 国际可再生能源署报告", "市场报告", "https://www.irena.org/iapi/rssfeed/Publications", "en/zh", "INTL", "RSS(备HTML)", "S0", fetch_irena_publications),
         ConnectorSpec("osti_reports", "DOE OSTI · 国家实验室报告", "市场报告", "https://www.osti.gov/api/v1/records", "en", "US", "API", "S0", fetch_osti_reports),
         ConnectorSpec("ember_insights", "Ember · 全球电力与储能报告", "市场报告", "https://ember-energy.org/latest-insights/", "en", "INTL", "HTML+JSON-LD", "S1", fetch_ember_insights),
         ConnectorSpec("oecd_iea_reports", "OECD · 官方能源报告(DOI API 10.1787)", "市场报告", "https://api.crossref.org/prefixes/10.1787/works", "en", "INTL", "API", "S0", fetch_oecd_iea_reports),
