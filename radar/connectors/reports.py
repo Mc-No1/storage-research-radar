@@ -125,10 +125,93 @@ def _fetch_irena_html(batch: str) -> tuple[list[dict[str, Any]], int]:
     return records, len(blocks)
 
 
+def _fetch_irena_google_news(batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Automated cloud-safe IRENA index via Google News public RSS scoped strictly to irena.org/Publications."""
+    import xml.etree.ElementTree as ET
+
+    queries = (
+        "site:irena.org/Publications (storage OR battery) when:365d",
+        "site:irena.org/Publications (storage OR battery OR power system) when:365d",
+    )
+    items: list[ET.Element] = []
+    ok_calls = 0
+    last_err: Exception | None = None
+    for qstr in queries:
+        url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+            {"q": qstr, "hl": "en-US", "gl": "US", "ceid": "US:en"}
+        )
+        try:
+            resp = fetch_url(
+                url,
+                timeout=18,
+                retries=1,
+                headers={
+                    "User-Agent": BROWSER_UA,
+                    "Accept": "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "en-US,en;q=0.9",
+                },
+            )
+            root = ET.fromstring(resp.text())
+            items.extend(root.findall(".//item"))
+            ok_calls += 1
+        except Exception as exc:
+            last_err = exc
+    if ok_calls == 0 and last_err is not None:
+        raise last_err
+    records: list[dict[str, Any]] = []
+    seen_titles: set[str] = set()
+    for it in items:
+        src_el = it.find("source")
+        src_url = (src_el.attrib.get("url", "") if src_el is not None else "").strip()
+        src_host = (urllib.parse.urlsplit(src_url).hostname or "").lower()
+        if src_host not in ("www.irena.org", "irena.org"):
+            continue
+        raw_title = clean_text(it.findtext("title", ""))
+        title = re.sub(
+            r"\s*[-–—]\s*(?:IRENA\s*[-–—]\s*)?(?:International Renewable Energy Agency(?:\s*\(IRENA\))?|IRENA)\s*$",
+            "",
+            raw_title,
+            flags=re.I,
+        ).strip()
+        link = (it.findtext("link", "") or "").strip()
+        if not title or not link:
+            continue
+        tkey = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", title.lower())
+        if tkey in seen_titles:
+            continue
+        # Scoped strictly to irena.org energy publications, so 'storage'/'battery' is unambiguous
+        if not (is_storage_relevant(title, allow_policy_indirect=True) or re.search(r"\b(?:storage|batter\w*)\b", title, re.I)):
+            continue
+        seen_titles.add(tkey)
+        pub_date, prec = parse_any_date(it.findtext("pubDate", ""))
+        is_zh = bool(re.search(r"[\u4e00-\u9fff]", title))
+        records.append(
+            {
+                "title": title,
+                "url": link,
+                "source": "IRENA · 国际可再生能源署(索引)",
+                "publisher": "IRENA",
+                "kind": "市场报告",
+                "sub_kind": "official-report",
+                "published_at": pub_date,
+                "published_precision": prec,
+                "date_quality": "verified" if pub_date else "unverified",
+                "date_evidence": "google-news:irena-pubDate" if pub_date else None,
+                "region": "INTL",
+                "language": "zh" if is_zh else "en",
+                "credibility_tier": "S0",
+                "access_status": "open",
+                "verification_status": "verified" if pub_date else "metadata_only",
+                "ingest_batch": batch,
+            }
+        )
+    return records, len(items)
+
+
 def fetch_irena_publications(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
-    """IRENA publications via official RSS 2.0 with HTML card fallback."""
+    """IRENA publications: official RSS 2.0 -> HTML cards -> Google News public RSS index scoped to irena.org."""
     errors: list[Exception] = []
-    for fn in (_fetch_irena_rss, _fetch_irena_html):
+    for fn in (_fetch_irena_rss, _fetch_irena_html, _fetch_irena_google_news):
         try:
             records, candidates = fn(batch)
             if candidates > 0:
@@ -365,7 +448,7 @@ def fetch_eia_today_rss(window_days: int, batch: str) -> tuple[list[dict[str, An
 
 def get_report_connectors() -> list[ConnectorSpec]:
     return [
-        ConnectorSpec("irena_publications", "IRENA · 国际可再生能源署报告", "市场报告", "https://www.irena.org/iapi/rssfeed/Publications", "en/zh", "INTL", "RSS(备HTML)", "S0", fetch_irena_publications),
+        ConnectorSpec("irena_publications", "IRENA · 国际可再生能源署报告", "市场报告", "https://www.irena.org/iapi/rssfeed/Publications", "en/zh", "INTL", "RSS(备HTML/索引)", "S0", fetch_irena_publications),
         ConnectorSpec("osti_reports", "DOE OSTI · 国家实验室报告", "市场报告", "https://www.osti.gov/api/v1/records", "en", "US", "API", "S0", fetch_osti_reports),
         ConnectorSpec("ember_insights", "Ember · 全球电力与储能报告", "市场报告", "https://ember-energy.org/latest-insights/", "en", "INTL", "HTML+JSON-LD", "S1", fetch_ember_insights),
         ConnectorSpec("oecd_iea_reports", "OECD · 官方能源报告(DOI API 10.1787)", "市场报告", "https://api.crossref.org/prefixes/10.1787/works", "en", "INTL", "API", "S0", fetch_oecd_iea_reports),

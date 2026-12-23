@@ -295,6 +295,9 @@ def _dates_close(d1: str | None, d2: str | None, max_days: int = 20) -> bool:
         return False
     if d1 == d2:
         return True
+    # Match month-precision date (YYYY-MM) against a day-precision date in the same month
+    if (len(d1) == 7 and len(d2) >= 10 and d2[:7] == d1) or (len(d2) == 7 and len(d1) >= 10 and d1[:7] == d2):
+        return True
     try:
         if len(d1) >= 10 and len(d2) >= 10:
             a = _dt.date.fromisoformat(d1[:10])
@@ -319,11 +322,11 @@ def _find_existing_item(cn: sqlite3.Connection, url: str, doi: str | None, doc_n
             return row, "doc_number"
     fp = title_fingerprint(title)
     if len(fp) >= 14 and published_at:
-        if kind == "政策文件":
-            rows = cn.execute("SELECT * FROM items WHERE kind='政策文件'").fetchall()
+        if kind in ("政策文件", "市场报告"):
+            rows = cn.execute("SELECT * FROM items WHERE kind=?", (kind,)).fetchall()
             for r in rows:
                 if title_fingerprint(r["title"]) == fp and _dates_close(r["published_at"], published_at, 20):
-                    return r, "policy_title_date"
+                    return r, "policy_title_date" if kind == "政策文件" else "report_title_date"
         else:
             rows = cn.execute("SELECT * FROM items WHERE published_at=?", (published_at,)).fetchall()
             for r in rows:

@@ -56,6 +56,79 @@ class ConnectorFallbackTests(unittest.TestCase):
         self.assertEqual(len(recs), 1)
         self.assertEqual(recs[0]["date_evidence"], "irena:card-date")
 
+    def test_irena_falls_back_to_google_news_index_strictly_scoped(self) -> None:
+        gnews_rss = """<rss version="2.0"><channel><title>Google News</title>
+        <item>
+          <title>Unlocking battery storage potential for mini-grids - International Renewable Energy Agency (IRENA)</title>
+          <link>https://news.google.com/rss/articles/REAL_IRENA_ITEM</link>
+          <pubDate>Mon, 31 Aug 2026 07:00:00 GMT</pubDate>
+          <source url="https://www.irena.org">IRENA</source>
+        </item>
+        <item>
+          <title>Third party blog citing IRENA battery storage report</title>
+          <link>https://news.google.com/rss/articles/THIRD_PARTY</link>
+          <pubDate>Tue, 01 Sep 2026 07:00:00 GMT</pubDate>
+          <source url="https://example-blog.com">Blog</source>
+        </item>
+        </channel></rss>"""
+
+        def fake_cloud_waf(url: str, **kwargs):
+            from urllib.parse import urlsplit
+            if (urlsplit(url).hostname or "").endswith("irena.org"):
+                raise FetchError("access_denied", "HTTP 403", status=403)
+            return _resp(url, gnews_rss, "application/xml")
+
+        with patch.object(reports, "fetch_url", side_effect=fake_cloud_waf):
+            recs, cand = reports.fetch_irena_publications(30, "daily")
+        self.assertEqual(cand, 4)  # 2 queries x 2 mock items, deduped to 1 IRENA report
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["title"], "Unlocking battery storage potential for mini-grids")
+        self.assertEqual(recs[0]["published_at"], "2026-08-31")
+        self.assertEqual(recs[0]["date_evidence"], "google-news:irena-pubDate")
+
+    def test_report_month_and_day_dedupe_upgrades_precision(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from radar.storage import connect, setup, upsert_item
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "t.sqlite3"
+            setup(db)
+            r1 = upsert_item(
+                {
+                    "title": "Unlocking battery storage potential for sustainable mini-grids",
+                    "url": "https://www.irena.org/Publications/2026/Aug/Unlocking-battery-storage",
+                    "source": "IRENA · 国际可再生能源署",
+                    "kind": "市场报告",
+                    "published_at": "2026-08",
+                    "published_precision": "month",
+                    "date_quality": "verified",
+                    "credibility_tier": "S0",
+                },
+                db_path=db,
+            )
+            r2 = upsert_item(
+                {
+                    "title": "Unlocking battery storage potential for sustainable mini-grids",
+                    "url": "https://news.google.com/rss/articles/CBMiTEST",
+                    "source": "IRENA · 国际可再生能源署(索引)",
+                    "kind": "市场报告",
+                    "published_at": "2026-08-31",
+                    "published_precision": "day",
+                    "date_quality": "verified",
+                    "credibility_tier": "S0",
+                },
+                db_path=db,
+            )
+            self.assertEqual(r1, "inserted")
+            self.assertEqual(r2, "updated")
+            with connect(db) as cn:
+                rows = cn.execute("SELECT url, published_at, published_precision FROM items").fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["url"], "https://www.irena.org/Publications/2026/Aug/Unlocking-battery-storage")
+            self.assertEqual(rows[0]["published_at"], "2026-08-31")
+            self.assertEqual(rows[0]["published_precision"], "day")
+
     def test_nature_energy_openalex_primary_and_crossref_fallback(self) -> None:
         oa_payload = json.dumps(
             {
