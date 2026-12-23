@@ -263,6 +263,38 @@ class ConnectorFallbackTests(unittest.TestCase):
         self.assertEqual(recs2[0]["published_at"], "2026-12-15")
         self.assertEqual(recs2[0]["date_evidence"], "google-news:ember-pubDate")
 
+    def test_arxiv_falls_back_to_openalex_on_empty_rss(self) -> None:
+        empty_rss = "<rss version='2.0'><channel><title>cond-mat.mtrl-sci updates</title></channel></rss>"
+        oa_payload = json.dumps(
+            {
+                "results": [
+                    {
+                        "title": "Solid-state electrolyte interface for lithium-metal battery",
+                        "doi": "https://doi.org/10.48550/arxiv.2612.90001",
+                        "publication_date": "2026-12-18",
+                        "abstract_inverted_index": {"All-solid-state": [0], "battery": [1]},
+                    },
+                    {
+                        "title": "Networked Quantum Batteries via Ising Criticality",
+                        "doi": "https://doi.org/10.48550/arxiv.2612.90002",
+                        "publication_date": "2026-12-18",
+                    },
+                ]
+            }
+        )
+
+        def fake_arxiv(url: str, **kwargs):
+            if "rss.arxiv.org" in url:
+                return _resp(url, empty_rss, "application/xml")
+            return _resp(url, oa_payload, "application/json")
+
+        with patch.object(research, "fetch_url", side_effect=fake_arxiv):
+            recs, cand = research.fetch_arxiv_rss(14, "daily")
+        self.assertEqual(cand, 2)
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["date_evidence"], "openalex-arxiv:publication_date")
+        self.assertTrue(recs[0]["is_preprint"])
+
 
 if __name__ == "__main__":
     unittest.main()

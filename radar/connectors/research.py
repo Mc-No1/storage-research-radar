@@ -386,8 +386,65 @@ def fetch_nature_energy(window_days: int, batch: str) -> tuple[list[dict[str, An
     raise errors[0] if errors else RuntimeError("Nature Energy all channels failed")
 
 
+def _fetch_arxiv_openalex_fallback(batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Fallback for arXiv RSS empty-window (00:00 EST / holidays) via OpenAlex ISSN 2331-8422."""
+    q: dict[str, Any] = {
+        "filter": "primary_location.source.issn:2331-8422,title.search:battery",
+        "sort": "publication_date:desc",
+        "per-page": 15,
+    }
+    if config.OPENALEX_API_KEY:
+        q["api_key"] = config.OPENALEX_API_KEY
+    resp = fetch_url("https://api.openalex.org/works?" + urllib.parse.urlencode(q), timeout=18, retries=1)
+    results = json.loads(resp.text()).get("results", [])
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for it in results:
+        title = clean_text(it.get("title") or "")
+        summary = _rebuild_openalex_abstract(it.get("abstract_inverted_index"))
+        if re.search(r"quantum\s+batter|superconduct|electride|eom-cc|coupled[- ]cluster", f"{title} {summary}", re.I):
+            continue
+        if not is_storage_relevant(title, summary) or not re.search(
+            r"energy[- ]storage|solid[- ]state.*(?:electrolyte|battery|cathode|anode)|li[- ]ion|li[- ]metal|na[- ]ion|redox[- ]flow|lithium.*batter|battery\s+(?:energy\s+storage|cell|pack|electrolyte|cathode|anode)",
+            title,
+            re.I,
+        ):
+            continue
+        doi_url = it.get("doi") or ""
+        doi = re.sub(r"^https?://doi\.org/", "", doi_url, flags=re.I).strip().lower() or None
+        link = doi_url or it.get("id") or ""
+        if not link or link in seen:
+            continue
+        seen.add(link)
+        pub_date, prec = parse_any_date(it.get("publication_date"))
+        records.append(
+            {
+                "title": title,
+                "url": link,
+                "doi": doi,
+                "source": "arXiv · 预印本(OpenAlex索引)",
+                "publisher": "arXiv",
+                "kind": "研究论文",
+                "sub_kind": "preprint",
+                "is_preprint": True,
+                "published_at": pub_date,
+                "published_precision": prec,
+                "date_quality": "verified" if pub_date else "unverified",
+                "date_evidence": "openalex-arxiv:publication_date" if pub_date else None,
+                "summary": summary[:700] or None,
+                "region": "INTL",
+                "language": "en",
+                "credibility_tier": "S1",
+                "access_status": "open",
+                "verification_status": "verified" if pub_date else "metadata_only",
+                "ingest_batch": batch,
+            }
+        )
+    return records, len(results)
+
+
 def fetch_arxiv_rss(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
-    """arXiv official daily RSS feeds (cond-mat.mtrl-sci & physics.chem-ph) for preprints (is_preprint=1)."""
+    """arXiv official daily RSS feeds with OpenAlex ISSN 2331-8422 fallback during empty/holiday windows."""
     feeds = [
         ("cond-mat.mtrl-sci", "https://rss.arxiv.org/rss/cond-mat.mtrl-sci"),
         ("physics.chem-ph", "https://rss.arxiv.org/rss/physics.chem-ph"),
@@ -441,6 +498,15 @@ def fetch_arxiv_rss(window_days: int, batch: str) -> tuple[list[dict[str, Any]],
                     "ingest_batch": batch,
                 }
             )
+    if candidates > 0:
+        return records, candidates
+    # Legal empty-channel window (e.g. 00:00 EST rollover / weekends / holidays) or RSS error -> OpenAlex fallback
+    try:
+        fb_records, fb_candidates = _fetch_arxiv_openalex_fallback(batch)
+        if fb_candidates > 0:
+            return fb_records, fb_candidates
+    except Exception as fb_exc:
+        last_err = fb_exc
     if ok_calls == 0 and last_err is not None:
         raise last_err
     return records, candidates
