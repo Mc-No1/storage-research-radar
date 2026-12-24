@@ -91,6 +91,47 @@ class StaticExportTests(unittest.TestCase):
             self.assertTrue(items_payload["items"][0]["tech_tags"])
             self.assertTrue(items_payload["items"][0]["sources"])
 
+    def test_export_github_dispatch_metadata(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "test.sqlite3"
+            out = root / "pages"
+            setup(db)
+            env_keys = ("RADAR_GITHUB_REPO", "GITHUB_REPOSITORY", "RADAR_GITHUB_REF", "GITHUB_REF_NAME", "RADAR_WORKFLOW_FILE")
+            saved = {k: os.environ.get(k) for k in env_keys}
+            try:
+                os.environ["GITHUB_REPOSITORY"] = "Mc-No1/storage-research-radar"
+                os.environ["GITHUB_REF_NAME"] = "main"
+                os.environ["RADAR_WORKFLOW_FILE"] = "daily.yml"
+                os.environ.pop("RADAR_GITHUB_REPO", None)
+                os.environ.pop("RADAR_GITHUB_REF", None)
+                export_static_site(out, db_path=db)
+                status = json.loads((out / "data" / "status.json").read_text(encoding="utf-8"))
+                self.assertEqual(status["github_repo"], "Mc-No1/storage-research-radar")
+                self.assertEqual(status["github_ref"], "main")
+                self.assertEqual(status["workflow_file"], "daily.yml")
+                self.assertEqual(
+                    status["actions_workflow_url"],
+                    "https://github.com/Mc-No1/storage-research-radar/actions/workflows/daily.yml",
+                )
+
+                # Invalid repo value must be rejected to prevent malformed URLs
+                os.environ["RADAR_GITHUB_REPO"] = "https://evil.example/a/b"
+                os.environ["RADAR_WORKFLOW_FILE"] = "../bad.yml"
+                export_static_site(out, db_path=db)
+                status_bad = json.loads((out / "data" / "status.json").read_text(encoding="utf-8"))
+                self.assertEqual(status_bad["github_repo"], "")
+                self.assertEqual(status_bad["actions_workflow_url"], "")
+                self.assertEqual(status_bad["workflow_file"], "daily.yml")
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

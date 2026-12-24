@@ -52,6 +52,7 @@
         <div class="mobile-brand-bar">
           <a class="brand-inline" href="./">储能研究雷达</a>
           <div class="mobile-top-actions">
+            <button type="button" class="text-btn refresh-mobile-btn" id="mobile-refresh-btn" aria-label="手动刷新数据">刷新</button>
             <button type="button" class="text-btn" id="mobile-status-btn">来源</button>
             <button type="button" class="icon-btn" id="mobile-filter-toggle" aria-expanded="false" aria-controls="topbar-actions" aria-label="展开筛选选项">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
@@ -86,11 +87,12 @@
           </select>
           <button type="button" class="icon-btn" id="bookmarks-btn" aria-pressed="false" title="我的收藏" aria-label="我的收藏"></button>
           <button type="button" class="icon-btn" id="theme-btn" title="切换深浅主题" aria-label="切换深浅主题"></button>
-          <button type="button" class="icon-btn" id="refresh-btn" title="重新加载" aria-label="重新加载数据">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <button type="button" class="refresh-btn" id="refresh-btn" title="手动刷新数据" aria-label="手动刷新数据">
+            <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
               <path d="M21 3v6h-6"/>
             </svg>
+            <span class="refresh-label">手动刷新</span>
           </button>
           <button type="button" class="text-btn clear-btn" id="reset-btn" hidden>清除筛选</button>
         </div>
@@ -138,14 +140,39 @@
         <h3 id="dialog-title">数据源健康监控</h3>
         <p id="last-attempt" class="dialog-meta">—</p>
       </div>
-      <button type="button" id="close-dialog" class="icon-btn" aria-label="关闭">
+      <div class="dialog-head-actions">
+        <button type="button" id="dialog-refresh-btn" class="refresh-btn compact">
+          <svg class="refresh-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <path d="M21 3v6h-6"/>
+          </svg>
+          <span>手动刷新</span>
+        </button>
+        <button type="button" id="close-dialog" class="icon-btn" aria-label="关闭">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div id="status-summary" class="status-grid"></div>
+    <div id="status-content" class="source-list"></div>
+  </dialog>
+
+  <dialog id="refresh-dialog" aria-labelledby="refresh-dialog-title">
+    <div class="dialog-head">
+      <div>
+        <h3 id="refresh-dialog-title">手动刷新数据</h3>
+        <p id="refresh-dialog-meta" class="dialog-meta">—</p>
+      </div>
+      <button type="button" id="close-refresh-dialog" class="icon-btn" aria-label="关闭">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <path d="M18 6 6 18M6 6l12 12"/>
         </svg>
       </button>
     </div>
-    <div id="status-summary" class="status-grid"></div>
-    <div id="status-content" class="source-list"></div>
+    <div id="refresh-feedback" class="refresh-feedback" role="status" aria-live="polite" hidden></div>
+    <div id="refresh-dialog-body" class="refresh-body"></div>
   </dialog>
 
   <script src="./app.js"></script>
