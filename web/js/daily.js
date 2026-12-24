@@ -19,8 +19,8 @@ import {
   switchToAllArchive,
 } from './render.js';
 import {
-  cleanSummary,
   copyTextToClipboard,
+  displaySummary,
   el,
   escapeText,
   formatClockTime,
@@ -47,7 +47,7 @@ function getFilteredDailyItems(items) {
     }
     if (state.region && it.region !== state.region) return false;
     if (q) {
-      const hay = [it.title, it.summary, it.source, it.doc_number, it.doi].map(x => String(x || '').toLowerCase());
+      const hay = [it.title, it.summary, it.summary_zh, it.source, it.doc_number, it.doi].map(x => String(x || '').toLowerCase());
       if (!hay.some(x => x.includes(q))) return false;
     }
     return true;
@@ -99,7 +99,7 @@ export function buildMarkdownBrief(dayMeta, items) {
       const tagText = tagLabels.length ? ` [${tagLabels.join(' / ')}]` : '';
       const meta = `${src}${dt && dt !== '日期未核实' ? ` · ${dt}` : ''}`;
       lines.push(`- ${it.title}${tagText}${meta ? `（${meta}）` : ''}`);
-      const briefSum = cleanSummary(String(it.summary || '').replace(/\s+/g, ' '), 140);
+      const briefSum = displaySummary(it, 140);
       if (briefSum && briefSum !== String(it.title || '').trim()) {
         lines.push(`  摘要：${briefSum}`);
       }

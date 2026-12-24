@@ -12,7 +12,7 @@ import {
   THEME_KEY,
 } from './constants.js';
 import { api, getBookmarks, isItemNew, saveBookmarks, state } from './store.js';
-import { cleanSummary, dedupeCapacity, el, escapeText, formatDate, formatShortTime, safeUrl } from './utils.js';
+import { cleanSummary, dedupeCapacity, displaySummary, el, escapeText, formatDate, formatShortTime, safeUrl } from './utils.js';
 
 let activeReloader = () => load(false);
 let viewSwitchFn = null;
@@ -277,8 +277,11 @@ export function rowMarkup(item, { showNewBadge = true } = {}) {
   }
   if (item.attachment_url) flags.push(`<a class="meta-flag ok" href="${escapeText(safeUrl(item.attachment_url))}" target="_blank" rel="noopener noreferrer">PDF</a>`);
 
-  const shortSum = cleanSummary(item.summary, 160);
-  const fullSum = cleanSummary(item.summary, 900);
+  const shortSum = displaySummary(item, 160);
+  const fullSum = displaySummary(item, 900);
+  const origSum = item.summary_zh && item.summary && item.summary.trim() !== item.summary_zh.trim()
+    ? cleanSummary(item.summary, 900)
+    : '';
   const detailId = `detail-${escapeText(item.id)}`;
   const allTechNames = tags.filter(Boolean).map(t => categoryName(t)).join('、') || '综合储能';
   const dateStatusLabel = dateUnverified ? '未核实' : (item.published_precision === 'day' ? '已核验（日）' : item.published_precision === 'month' ? '已核验（月）' : '已核验（年）');
@@ -306,6 +309,7 @@ export function rowMarkup(item, { showNewBadge = true } = {}) {
     </div>
     ${isOpen ? `<div class="row-detail" id="${detailId}">
       ${fullSum ? `<p class="detail-summary">${escapeText(fullSum)}</p>` : ''}
+      ${origSum ? `<details class="detail-orig"><summary>查看英文原摘要（上方为自动译文）</summary><p>${escapeText(origSum)}</p></details>` : ''}
       <dl class="detail-facts">
         <div><dt>发布日期与核验</dt><dd>${escapeText(dateText)} · ${escapeText(dateStatusLabel)}</dd></div>
         <div><dt>原始来源</dt><dd>${srcText}</dd></div>

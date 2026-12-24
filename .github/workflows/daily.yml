@@ -49,11 +49,14 @@ jobs:
           set +e
           python server.py --refresh > /tmp/refresh_result.json
           rc=$?
+          python server.py --translate --limit "${RADAR_TRANSLATE_LIMIT:-80}" > /tmp/translate_result.json
+          tx_rc=$?
           set -e
           python server.py --checkpoint
           python - <<'PY'
           import json, os, pathlib
           p = pathlib.Path("/tmp/refresh_result.json")
+          tp = pathlib.Path("/tmp/translate_result.json")
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if not summary:
               raise SystemExit(0)
@@ -76,11 +79,19 @@ jobs:
                           lines.append(f"| {r.get('source_id')} | `{r.get('status_code')}` | {err} |")
           except Exception as exc:
               lines.append(f"- Could not parse refresh_result.json: `{exc}`")
+          try:
+              td = json.loads(tp.read_text(encoding="utf-8"))
+              lines.append(f"- Chinese summaries translated: **{td.get('translated', 0)}/{td.get('attempted', 0)}** (Failed: **{td.get('failed', 0)}**, Rate-limited: **{td.get('rate_limited', False)}**)")
+          except Exception as exc:
+              lines.append(f"- Could not parse translate_result.json: `{exc}`")
           with open(summary, "a", encoding="utf-8") as f:
               f.write("\n".join(lines) + "\n")
           PY
           if [ "$rc" -ne 0 ]; then
             echo "::warning::server.py --refresh exited with code $rc; continuing to publish retained snapshot."
+          fi
+          if [ "$tx_rc" -ne 0 ]; then
+            echo "::warning::server.py --translate exited with code $tx_rc; continuing without blocking publish."
           fi
 
       - name: Commit updated SQLite snapshot back to repository
