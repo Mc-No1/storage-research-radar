@@ -65,20 +65,33 @@ class StaticExportTests(unittest.TestCase):
             self.assertEqual(summary["total"], 2)
             self.assertEqual(summary["sources_ok"], 1)
             self.assertTrue((out / ".nojekyll").exists())
-            for name in ("index.html", "style.css", "tokens.css", "app.js"):
+            for name in ("index.html", "style.css", "tokens.css"):
                 self.assertTrue((out / name).exists(), name)
+            self.assertTrue((out / "js" / "main.js").exists())
+            self.assertTrue((out / "js" / "daily.js").exists())
+            self.assertTrue((out / "data" / "daily.json").exists())
 
             import hashlib
+            import re
             html = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn(STATIC_META_TAG, html)
-            for attr, fname in (("href", "tokens.css"), ("href", "style.css"), ("src", "app.js")):
+            for attr, fname in (("href", "tokens.css"), ("href", "style.css")):
                 digest = hashlib.sha256((out / fname).read_bytes()).hexdigest()[:8]
                 self.assertIn(f'{attr}="./{fname}?v={digest}"', html)
+            self.assertRegex(html, r'type="module" src="./js/main\.js\?v=[0-9a-f]{8}"')
+            main_js = (out / "js" / "main.js").read_text(encoding="utf-8")
+            self.assertRegex(main_js, r"from '\./daily\.js\?v=[0-9a-f]{8}'")
 
             status = json.loads((out / "data" / "status.json").read_text(encoding="utf-8"))
             self.assertTrue(status["static_mode"])
             self.assertEqual(status["total"], 2)
             self.assertTrue(status["exported_at"])
+
+            daily = json.loads((out / "data" / "daily.json").read_text(encoding="utf-8"))
+            self.assertEqual(daily["timezone"], "Asia/Shanghai")
+            self.assertEqual(len(daily["days"]), 1)
+            self.assertEqual(daily["days"][0]["total"], 2)
+            self.assertNotIn("items", daily)
 
             cats = json.loads((out / "data" / "categories.json").read_text(encoding="utf-8"))
             self.assertEqual(cats["total"], 2)

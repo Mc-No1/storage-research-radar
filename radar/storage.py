@@ -564,6 +564,13 @@ def query_items(filters: dict[str, list[str]], *, db_path: Path | None = None) -
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", dto):
         wh.append("published_at <= ?")
         args.append(dto)
+    fetched_date = (filters.get("fetched_date") or [""])[0].strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fetched_date):
+        from radar.digest import shanghai_day_utc_bounds
+
+        start_utc, end_utc = shanghai_day_utc_bounds(fetched_date)
+        wh.append("fetched_at >= ? AND fetched_at < ?")
+        args.extend([start_utc, end_utc])
     if filters.get("ids"):
         ids = [x for x in filters["ids"][0].split(",") if re.fullmatch(r"[0-9a-f-]{36}", x)][:250]
         if not ids:

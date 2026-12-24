@@ -62,6 +62,21 @@ class ApiAndSecurityTests(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/") as r:
             html = r.read().decode("utf-8")
             self.assertIn("储能研究雷达", html)
+            self.assertIn("./js/main.js", html)
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/daily") as r:
+            daily = json.loads(r.read())
+            self.assertEqual(daily["timezone"], "Asia/Shanghai")
+            self.assertEqual(len(daily["days"]), 1)
+            self.assertEqual(len(daily["items"]), 1)
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/js/main.js") as r:
+            self.assertEqual(r.status, 200)
+            self.assertIn("javascript", r.headers.get("Content-Type", ""))
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(f"http://127.0.0.1:{self.port}/js/../app.py")
+        self.assertEqual(ctx.exception.code, 404)
 
     def test_admin_auth_required_for_refresh_and_backup(self):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/refresh", method="POST")
