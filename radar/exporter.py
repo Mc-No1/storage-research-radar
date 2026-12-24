@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -12,12 +14,33 @@ from radar.storage import build_categories_payload, export_all_items, get_status
 WEB_DIR = config.ROOT / "web"
 STATIC_ASSETS = ("tokens.css", "style.css", "app.js")
 STATIC_META_TAG = '<meta name="radar-mode" content="static">'
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 
 
 def _write_json(path: Path, payload: Any) -> int:
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     path.write_bytes(data)
     return len(data)
+
+
+def _github_dispatch_meta() -> dict[str, str]:
+    repo = (os.environ.get("RADAR_GITHUB_REPO") or os.environ.get("GITHUB_REPOSITORY") or "").strip()
+    if not _REPO_RE.match(repo):
+        repo = ""
+    ref = (os.environ.get("RADAR_GITHUB_REF") or os.environ.get("GITHUB_REF_NAME") or "main").strip()
+    if not _SAFE_SEGMENT_RE.match(ref):
+        ref = "main"
+    workflow_file = (os.environ.get("RADAR_WORKFLOW_FILE") or "daily.yml").strip()
+    if not re.match(r"^[A-Za-z0-9_.-]+\.ya?ml$", workflow_file):
+        workflow_file = "daily.yml"
+    workflow_url = f"https://github.com/{repo}/actions/workflows/{workflow_file}" if repo else ""
+    return {
+        "github_repo": repo,
+        "github_ref": ref,
+        "workflow_file": workflow_file,
+        "actions_workflow_url": workflow_url,
+    }
 
 
 def export_static_site(
@@ -53,6 +76,7 @@ def export_static_site(
     status["static_mode"] = True
     status["exported_at"] = exported_at
     status["version"] = VERSION
+    status.update(_github_dispatch_meta())
     items = export_all_items(db_path=db_path)
 
     total_bytes = 0
