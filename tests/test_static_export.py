@@ -68,11 +68,12 @@ class StaticExportTests(unittest.TestCase):
             for name in ("index.html", "style.css", "tokens.css", "app.js"):
                 self.assertTrue((out / name).exists(), name)
 
+            import hashlib
             html = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn(STATIC_META_TAG, html)
-            self.assertIn('href="./tokens.css"', html)
-            self.assertIn('href="./style.css"', html)
-            self.assertIn('src="./app.js"', html)
+            for attr, fname in (("href", "tokens.css"), ("href", "style.css"), ("src", "app.js")):
+                digest = hashlib.sha256((out / fname).read_bytes()).hexdigest()[:8]
+                self.assertIn(f'{attr}="./{fname}?v={digest}"', html)
 
             status = json.loads((out / "data" / "status.json").read_text(encoding="utf-8"))
             self.assertTrue(status["static_mode"])
