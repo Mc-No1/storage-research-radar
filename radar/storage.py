@@ -102,6 +102,7 @@ def _table_columns(cn: sqlite3.Connection, table: str) -> set[str]:
 
 NEW_ITEM_COLUMNS = [
     ("title_zh", "TEXT"),
+    ("summary_zh", "TEXT"),
     ("raw_url", "TEXT"),
     ("publisher", "TEXT"),
     ("sub_kind", "TEXT"),
@@ -582,10 +583,11 @@ def query_items(filters: dict[str, list[str]], *, db_path: Path | None = None) -
         pat = f"%{_escape_like(q)}%"
         wh.append(
             "(title LIKE ? ESCAPE '\\' OR COALESCE(summary,'') LIKE ? ESCAPE '\\' "
+            "OR COALESCE(summary_zh,'') LIKE ? ESCAPE '\\' "
             "OR source LIKE ? ESCAPE '\\' OR COALESCE(doc_number,'') LIKE ? ESCAPE '\\' "
             "OR COALESCE(doi,'') LIKE ? ESCAPE '\\')"
         )
-        args.extend([pat] * 5)
+        args.extend([pat] * 6)
 
     where = (" WHERE " + " AND ".join(wh)) if wh else ""
     sort_mode = (filters.get("sort") or ["published"])[0].strip()

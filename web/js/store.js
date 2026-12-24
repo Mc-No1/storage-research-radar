@@ -219,7 +219,7 @@ export function queryStaticItems(store, search) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(dto) && (it.published_at || '') > dto) return false;
     if (/^\d{4}-\d{2}-\d{2}$/.test(fetchedDate) && shanghaiDateKey(it.fetched_at) !== fetchedDate) return false;
     if (q) {
-      const hay = [it.title, it.summary, it.source, it.doc_number, it.doi].map(x => String(x || '').toLowerCase());
+      const hay = [it.title, it.summary, it.summary_zh, it.source, it.doc_number, it.doi].map(x => String(x || '').toLowerCase());
       if (!hay.some(x => x.includes(q))) return false;
     }
     return true;

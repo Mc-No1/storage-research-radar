@@ -23,6 +23,11 @@ export const cleanSummary = (s, maxLen = 160) => {
   return txt.length > maxLen ? txt.slice(0, maxLen).trimEnd() + '…' : txt;
 };
 
+export const displaySummary = (item, maxLen = 160) => {
+  const raw = String(item?.summary_zh || '').trim() || String(item?.summary || '');
+  return cleanSummary(raw.replace(/\s+/g, ' '), maxLen);
+};
+
 export const dedupeCapacity = info => {
   if (!info) return '';
   const seen = new Set();
