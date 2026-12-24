@@ -2,14 +2,14 @@
 
 最新实测日期：2026-12-24（北京时间）｜线上地址：https://mc-no1.github.io/storage-research-radar/ ｜RSS 订阅：`https://mc-no1.github.io/storage-research-radar/feed.xml`
 
-入库去重总量：**671 条**（产业动态 `371` · 科研进展 `179` · 政策文件 `97` · 市场报告 `24`）｜日期已核验：**671 / 671（100.0%）**｜信息源总数：**34 个（全部 100% 免费、零付费 API）**
+入库去重总量：**699 条**（产业动态 `372` · 科研进展 `206` · 政策文件 `97` · 市场报告 `24`）｜日期已核验：**699 / 699（100.0%）**｜信息源健康：**34 / 34 全部正常（100% 免费、零付费 API）**
 
-地域分布：`CN 136` · `EU 77` · `US 61` · `AU 54` · `IN 18` · `UK 14` · `INTL 311`｜信号分级：`P0 重磅 87` · `P1 重点 144` · `P2 常规 440`｜顶刊论文：`64` 篇｜已标核心实体：`213` 条
+地域分布：`CN 137` · `EU 77` · `US 61` · `AU 54` · `IN 18` · `UK 14` · `INTL 338`｜顶刊论文：`64+` 篇
 
 > **信源分级与核验说明**：
 > - **S0（一手权威：国家部委/海外政府监管机构/交易所公告/顶刊与DOI库）**：`22` 个；**S0/S1 混合**：`1` 个（`europepmc`）；**S1（预印本/智库/行业协会）**：`6` 个；**S2（专业垂直行业媒体）**：`5` 个；**S3（非权威营销号/内容农场）**：**`0` 个**。
 > - 严守**零付费原则**：全部 34 个采集源、免费中英术语翻译（仅翻译当日新增英文条目）与可选飞书/钉钉/企业微信/Telegram Webhook 简报推送均 100% 免费，不引入任何付费 API 或付费大模型。
-> - `irena_publications`、`ember_insights`、`nature_energy`、`arxiv_rss` 均内置多通道容灾回退；全管道支持按主机并发限流 + 瞬态故障自动重试 1 次 + 源级故障隔离。
+> - `openalex`、`irena_publications`、`ember_insights`、`nature_energy`、`arxiv_rss` 均内置多通道容灾回退；全管道支持按主机并发限流 + 瞬态故障自动重试 1 次 + 源级故障隔离。
 
 ## 一、科研进展（179 条，7 个来源）
 
@@ -18,10 +18,10 @@
 | `top_storage_journals` | 储能顶刊 · EES / AEM / ESM / ACS Energy Lett. | Crossref ISSN 精准拉取 | S0 | 新增：直采 4 大储能/电化学旗舰顶刊，自动标注 `顶刊` 信号 |
 | `nature_energy` | Nature Energy (`ISSN 2058-7546`) | OpenAlex ISSN → Crossref ISSN → 官方 RDF/RSS | S0 | 自动回退，全固态锂电严格核验 |
 | `joule_rss` | Joule (`cell.com/joule/current.rss`) | RSS/RDF | S0 | Cell Press 能源顶刊 |
-| `crossref` | Crossref · 科研论文 (`api.crossref.org/works`) | API | S0 | 禁用 `created` 冒充发表日，已拦截垃圾期刊 |
-| `openalex` | OpenAlex · 科研论文 (`api.openalex.org/works`) | API（可选免费 `OPENALEX_API_KEY`） | S0 | 过滤勘误；共享 IP 限流时源级隔离不阻塞其他源 |
-| `europepmc` | Europe PMC · 论文与预印本 | API | S0/S1 | 预印本自动标 `is_preprint=1` |
-| `arxiv_rss` | arXiv · 材料与电化学预印本 | `rss.arxiv.org` → OpenAlex ISSN 兜底 | S1 | 剔除 `quantum battery` 等无关文献 |
+| `crossref` | Crossref · 科研论文 (`api.crossref.org/works`) | API（单查询容错隔离） | S0 | 禁用 `created` 冒充发表日，已拦截垃圾期刊 |
+| `openalex` | OpenAlex / OpenAIRE · 科研论文 | OpenAlex API → **OpenAIRE Graph v2（免 Key 免费容灾）** | S0 | 当共享 IP 触发 OpenAlex 429 额度限制时自动无缝切至欧盟 OpenAIRE 官方学术图谱，0 告警 |
+| `europepmc` | Europe PMC · 论文与预印本 | API（单查询容错隔离） | S0/S1 | 预印本自动标 `is_preprint=1` |
+| `arxiv_rss` | arXiv · 材料与电化学预印本 | `rss.arxiv.org` → OpenAlex ISSN → **arXiv 官方 Atom API** | S1 | 三通道容灾，空窗期且 OpenAlex 限流时自动走官方 Atom API |
 
 ## 二、政策文件（97 条，10 个来源）
 

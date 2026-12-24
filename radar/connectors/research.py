@@ -53,6 +53,8 @@ def fetch_crossref(window_days: int, batch: str) -> tuple[list[dict[str, Any]], 
     records: list[dict[str, Any]] = []
     candidates = 0
     seen_dois: set[str] = set()
+    ok_calls = 0
+    last_err: Exception | None = None
     for suggested, term in CROSSREF_QUERIES:
         params = urllib.parse.urlencode(
             {
@@ -63,8 +65,13 @@ def fetch_crossref(window_days: int, batch: str) -> tuple[list[dict[str, Any]], 
                 "select": "DOI,title,published,published-online,published-print,abstract,container-title,author,type",
             }
         )
-        resp = fetch_url("https://api.crossref.org/works?" + params, timeout=24, retries=2)
-        items = json.loads(resp.text()).get("message", {}).get("items", [])
+        try:
+            resp = fetch_url("https://api.crossref.org/works?" + params, timeout=24, retries=2)
+            items = json.loads(resp.text()).get("message", {}).get("items", [])
+            ok_calls += 1
+        except Exception as exc:
+            last_err = exc
+            continue
         candidates += len(items)
         for it in items:
             doi = (it.get("DOI") or "").strip().lower()
@@ -103,16 +110,23 @@ def fetch_crossref(window_days: int, batch: str) -> tuple[list[dict[str, Any]], 
                     "ingest_batch": batch,
                 }
             )
+    if ok_calls == 0 and last_err is not None:
+        raise last_err
     return records, candidates
 
 
-def fetch_openalex(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+def _fetch_openalex_primary(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Primary scholarly search via OpenAlex Works API (breaks immediately on shared-IP 429)."""
+    from radar.http_client import FetchError
+
     today = config.shanghai_now().date()
     start = (today - dt.timedelta(days=max(window_days, 45))).isoformat()
     until = today.isoformat()
     records: list[dict[str, Any]] = []
     candidates = 0
     seen_dois: set[str] = set()
+    ok_calls = 0
+    last_err: Exception | None = None
     for suggested, term in OPENALEX_QUERIES:
         q = {
             "filter": f"title.search:{term},from_publication_date:{start},to_publication_date:{until}",
@@ -122,8 +136,18 @@ def fetch_openalex(window_days: int, batch: str) -> tuple[list[dict[str, Any]], 
         if config.OPENALEX_API_KEY:
             q["api_key"] = config.OPENALEX_API_KEY
         url = "https://api.openalex.org/works?" + urllib.parse.urlencode(q)
-        resp = fetch_url(url, timeout=16, retries=1)
-        results = json.loads(resp.text()).get("results", [])
+        try:
+            resp = fetch_url(url, timeout=16, retries=1)
+            results = json.loads(resp.text()).get("results", [])
+            ok_calls += 1
+        except FetchError as exc:
+            last_err = exc
+            if exc.code == "rate_limited":
+                break
+            continue
+        except Exception as exc:
+            last_err = exc
+            continue
         candidates += len(results)
         for it in results:
             title = clean_text(it.get("title") or "")
@@ -166,7 +190,117 @@ def fetch_openalex(window_days: int, batch: str) -> tuple[list[dict[str, Any]], 
                     "ingest_batch": batch,
                 }
             )
+    if ok_calls == 0 and last_err is not None:
+        raise last_err
     return records, candidates
+
+
+def _fetch_openaire_fallback(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Free keyless EU OpenAIRE Graph v2 fallback when OpenAlex hits shared-IP HTTP 429."""
+    today = config.shanghai_now().date()
+    start = (today - dt.timedelta(days=max(window_days, 60))).isoformat()
+    until = today.isoformat()
+    queries = (
+        ("li-all-solid", "all-solid-state lithium battery"),
+        ("flow", "redox flow battery"),
+        ("electrochemical", "sodium-ion battery"),
+        ("physical", "compressed air energy storage"),
+    )
+    records: list[dict[str, Any]] = []
+    candidates = 0
+    seen_keys: set[str] = set()
+    ok_calls = 0
+    last_err: Exception | None = None
+    for suggested, term in queries:
+        params = urllib.parse.urlencode(
+            {
+                "search": term,
+                "type": "publication",
+                "fromPublicationDate": start,
+                "toPublicationDate": until,
+                "sortBy": "publicationDate DESC",
+                "pageSize": 8,
+            }
+        )
+        try:
+            resp = fetch_url("https://api.openaire.eu/graph/v2/researchProducts?" + params, timeout=16, retries=1)
+            results = json.loads(resp.text()).get("results") or []
+            ok_calls += 1
+        except Exception as exc:
+            last_err = exc
+            continue
+        candidates += len(results)
+        for it in results:
+            title = clean_text(it.get("mainTitle") or "")
+            descs = it.get("descriptions") or []
+            abstract = clean_text(str(descs[0]) if descs else "")[:700]
+            if not title or not is_storage_relevant(title, abstract):
+                continue
+            pids = it.get("pids") or []
+            doi = next(
+                (str(p.get("value") or "").strip().lower() for p in pids if str(p.get("scheme") or "").lower() == "doi" and p.get("value")),
+                None,
+            )
+            if doi and "zenodo" in doi:
+                continue
+            link = f"https://doi.org/{urllib.parse.quote(doi, safe='/')}" if doi else ""
+            if not link:
+                for inst in it.get("instances") or []:
+                    urls = inst.get("urls") or []
+                    if urls:
+                        link = str(urls[0]).strip()
+                        break
+            if not link:
+                continue
+            dedupe_key = doi or link
+            if dedupe_key in seen_keys:
+                continue
+            seen_keys.add(dedupe_key)
+            pub_date, prec = parse_any_date(it.get("publicationDate"))
+            container = it.get("container") or {}
+            journal = clean_text(container.get("name") or it.get("publisher") or "")
+            sub_type = str(it.get("subType") or "").lower()
+            is_preprint = "preprint" in sub_type or "arxiv" in journal.lower()
+            records.append(
+                {
+                    "title": title,
+                    "url": link,
+                    "doi": doi,
+                    "source": f"OpenAIRE · {journal}" if journal else "OpenAIRE · 科研论文",
+                    "publisher": journal or "OpenAIRE",
+                    "kind": "研究论文",
+                    "sub_kind": "preprint" if is_preprint else "journal-article",
+                    "is_preprint": is_preprint,
+                    "category": suggested,
+                    "published_at": pub_date,
+                    "published_precision": prec,
+                    "date_quality": "verified" if pub_date else "unverified",
+                    "date_evidence": "openaire:publicationDate" if pub_date else None,
+                    "summary": abstract or None,
+                    "region": "INTL",
+                    "language": "en",
+                    "credibility_tier": "S1" if is_preprint else "S0",
+                    "verification_status": "verified" if pub_date else "metadata_only",
+                    "ingest_batch": batch,
+                }
+            )
+    if ok_calls == 0 and last_err is not None:
+        raise last_err
+    return records, candidates
+
+
+def fetch_openalex(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    """OpenAlex scholarly index with automatic keyless OpenAIRE Graph v2 fallback on HTTP 429."""
+    errors: list[Exception] = []
+    for fn in (_fetch_openalex_primary, _fetch_openaire_fallback):
+        try:
+            records, candidates = fn(window_days, batch)
+            if candidates > 0:
+                return records, candidates
+            errors.append(RuntimeError(f"{fn.__name__} returned 0 candidates"))
+        except Exception as exc:
+            errors.append(exc)
+    raise errors[0] if errors else RuntimeError("OpenAlex/OpenAIRE all channels failed")
 
 
 def fetch_europepmc(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
@@ -178,12 +312,19 @@ def fetch_europepmc(window_days: int, batch: str) -> tuple[list[dict[str, Any]],
     records: list[dict[str, Any]] = []
     candidates = 0
     seen: set[str] = set()
+    ok_calls = 0
+    last_err: Exception | None = None
     for suggested, qstr in queries:
         url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" + urllib.parse.urlencode(
             {"query": qstr, "format": "json", "pageSize": 10, "sort": "P_PDATE_D desc"}
         )
-        resp = fetch_url(url, timeout=16, retries=1)
-        results = json.loads(resp.text()).get("resultList", {}).get("result", [])
+        try:
+            resp = fetch_url(url, timeout=16, retries=1)
+            results = json.loads(resp.text()).get("resultList", {}).get("result", [])
+            ok_calls += 1
+        except Exception as exc:
+            last_err = exc
+            continue
         candidates += len(results)
         for it in results:
             title = clean_text(it.get("title") or "")
@@ -220,6 +361,8 @@ def fetch_europepmc(window_days: int, batch: str) -> tuple[list[dict[str, Any]],
                     "ingest_batch": batch,
                 }
             )
+    if ok_calls == 0 and last_err is not None:
+        raise last_err
     return records, candidates
 
 
@@ -443,8 +586,71 @@ def _fetch_arxiv_openalex_fallback(batch: str) -> tuple[list[dict[str, Any]], in
     return records, len(results)
 
 
+def _fetch_arxiv_atom_api_fallback(batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Keyless official arXiv Export Atom API fallback if RSS is empty and OpenAlex is rate-limited."""
+    import xml.etree.ElementTree as ET
+
+    url = (
+        "https://export.arxiv.org/api/query?"
+        + urllib.parse.urlencode(
+            {
+                "search_query": "ti:battery AND (cat:cond-mat.mtrl-sci OR cat:physics.chem-ph)",
+                "sortBy": "submittedDate",
+                "sortOrder": "descending",
+                "max_results": 20,
+            }
+        )
+    )
+    resp = fetch_url(url, timeout=18, retries=1)
+    root = ET.fromstring(resp.text())
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    entries = root.findall("atom:entry", ns)
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for ent in entries:
+        title = clean_text(ent.findtext("atom:title", "", ns))
+        summary = clean_text(ent.findtext("atom:summary", "", ns))[:700]
+        link = (ent.findtext("atom:id", "", ns) or "").strip()
+        pub_raw = (ent.findtext("atom:published", "", ns) or "").strip()
+        if not title or not link or link in seen:
+            continue
+        if re.search(r"quantum\s+batter|superconduct|electride|eom-cc|coupled[- ]cluster", f"{title} {summary}", re.I):
+            continue
+        if not is_storage_relevant(title, summary) or not re.search(
+            r"batter|energy[- ]storage|supercapacitor|redox[- ]flow|solid[- ]state.*(?:electrolyte|battery|cathode|anode)|li[- ]ion|li[- ]metal|na[- ]ion",
+            title,
+            re.I,
+        ):
+            continue
+        seen.add(link)
+        pub_date, prec = parse_any_date(pub_raw)
+        records.append(
+            {
+                "title": title,
+                "url": link,
+                "source": "arXiv · 官方API预印本",
+                "publisher": "arXiv",
+                "kind": "研究论文",
+                "sub_kind": "preprint",
+                "is_preprint": True,
+                "published_at": pub_date,
+                "published_precision": prec,
+                "date_quality": "verified" if pub_date else "unverified",
+                "date_evidence": "arxiv-api:published" if pub_date else None,
+                "summary": summary or None,
+                "region": "INTL",
+                "language": "en",
+                "credibility_tier": "S1",
+                "access_status": "open",
+                "verification_status": "verified" if pub_date else "metadata_only",
+                "ingest_batch": batch,
+            }
+        )
+    return records, len(entries)
+
+
 def fetch_arxiv_rss(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
-    """arXiv official daily RSS feeds with OpenAlex ISSN 2331-8422 fallback during empty/holiday windows."""
+    """arXiv official daily RSS feeds with OpenAlex and official arXiv Atom API fallbacks during empty windows."""
     feeds = [
         ("cond-mat.mtrl-sci", "https://rss.arxiv.org/rss/cond-mat.mtrl-sci"),
         ("physics.chem-ph", "https://rss.arxiv.org/rss/physics.chem-ph"),
@@ -500,13 +706,14 @@ def fetch_arxiv_rss(window_days: int, batch: str) -> tuple[list[dict[str, Any]],
             )
     if candidates > 0:
         return records, candidates
-    # Legal empty-channel window (e.g. 00:00 EST rollover / weekends / holidays) or RSS error -> OpenAlex fallback
-    try:
-        fb_records, fb_candidates = _fetch_arxiv_openalex_fallback(batch)
-        if fb_candidates > 0:
-            return fb_records, fb_candidates
-    except Exception as fb_exc:
-        last_err = fb_exc
+    # Legal empty-channel window (e.g. 00:00 EST rollover / weekends / holidays) or RSS error -> OpenAlex -> arXiv Atom API
+    for fb_fn in (_fetch_arxiv_openalex_fallback, _fetch_arxiv_atom_api_fallback):
+        try:
+            fb_records, fb_candidates = fb_fn(batch)
+            if fb_candidates > 0:
+                return fb_records, fb_candidates
+        except Exception as fb_exc:
+            last_err = fb_exc
     if ok_calls == 0 and last_err is not None:
         raise last_err
     return records, candidates
@@ -581,9 +788,9 @@ def get_research_connectors() -> list[ConnectorSpec]:
     return [
         ConnectorSpec("top_storage_journals", "顶刊直通 · EES/AEM/ESM/ACS Energy Lett.", "研究论文", "https://api.crossref.org/works", "en", "INTL", "Crossref ISSN API", "S0", fetch_top_storage_journals),
         ConnectorSpec("crossref", "Crossref · 科研论文", "研究论文", "https://api.crossref.org/works", "en", "INTL", "API", "S0", fetch_crossref),
-        ConnectorSpec("openalex", "OpenAlex · 科研论文", "研究论文", "https://api.openalex.org/works", "en", "INTL", "API", "S0", fetch_openalex),
+        ConnectorSpec("openalex", "OpenAlex / OpenAIRE · 科研论文", "研究论文", "https://api.openalex.org/works", "en", "INTL", "API(备OpenAIRE)", "S0", fetch_openalex),
         ConnectorSpec("europepmc", "Europe PMC · 论文与预印本", "研究论文", "https://www.ebi.ac.uk/europepmc/webservices/rest/search", "en", "INTL", "API", "S0", fetch_europepmc),
         ConnectorSpec("nature_energy", "Nature Energy · 期刊(OpenAlex/Crossref/RSS)", "研究论文", "https://api.openalex.org/works?filter=primary_location.source.issn:2058-7546", "en", "INTL", "API(备Crossref/RSS)", "S0", fetch_nature_energy),
         ConnectorSpec("joule_rss", "Joule · 期刊RSS", "研究论文", "https://www.cell.com/joule/current.rss", "en", "INTL", "RSS", "S0", lambda w, b: _fetch_journal_rss("https://www.cell.com/joule/current.rss", "Joule", b)),
-        ConnectorSpec("arxiv_rss", "arXiv · 材料与电化学预印本RSS", "研究论文", "https://rss.arxiv.org/rss/cond-mat.mtrl-sci", "en", "INTL", "RSS", "S1", fetch_arxiv_rss),
+        ConnectorSpec("arxiv_rss", "arXiv · 材料与电化学预印本RSS", "研究论文", "https://rss.arxiv.org/rss/cond-mat.mtrl-sci", "en", "INTL", "RSS(备OpenAlex/API)", "S1", fetch_arxiv_rss),
     ]
