@@ -110,6 +110,8 @@ def fetch_url(
     retries: int = 2,
     headers: Mapping[str, str] | None = None,
     backoff_base: float = 0.8,
+    data: bytes | None = None,
+    method: str | None = None,
 ) -> HttpResponse:
     """Fetch a public HTTP/HTTPS resource with retries for transient failures."""
     validate_public_url(url)
@@ -124,7 +126,7 @@ def fetch_url(
     last_err: FetchError | None = None
     for attempt in range(retries + 1):
         try:
-            req = urllib.request.Request(url, headers=req_headers)
+            req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
             with opener.open(req, timeout=timeout) as resp:
                 raw = resp.read(max_bytes + 1)
                 if len(raw) > max_bytes:

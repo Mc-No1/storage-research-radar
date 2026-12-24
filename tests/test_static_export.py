@@ -70,6 +70,17 @@ class StaticExportTests(unittest.TestCase):
             self.assertTrue((out / "js" / "main.js").exists())
             self.assertTrue((out / "js" / "daily.js").exists())
             self.assertTrue((out / "data" / "daily.json").exists())
+            self.assertTrue((out / "data" / "brief.json").exists())
+            self.assertTrue((out / "feed.xml").exists())
+
+            import xml.etree.ElementTree as ET
+            rss_root = ET.fromstring((out / "feed.xml").read_text(encoding="utf-8"))
+            self.assertEqual(rss_root.tag, "rss")
+            self.assertEqual(len(rss_root.findall("./channel/item")), 2)
+
+            brief = json.loads((out / "data" / "brief.json").read_text(encoding="utf-8"))
+            self.assertEqual(brief["total"], 2)
+            self.assertIn("markdown", brief)
 
             import hashlib
             import re
@@ -104,6 +115,7 @@ class StaticExportTests(unittest.TestCase):
             self.assertEqual(items_payload["items"][0]["published_at"], "2026-12-20")
             self.assertTrue(items_payload["items"][0]["tech_tags"])
             self.assertTrue(items_payload["items"][0]["sources"])
+            self.assertIn("importance_level", items_payload["items"][0])
 
     def test_export_github_dispatch_metadata(self) -> None:
         import os

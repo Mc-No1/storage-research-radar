@@ -100,13 +100,59 @@ def translate_via_mymemory(text: str, *, get_json: Callable[[str, float], Any] =
     return result
 
 
+# Energy storage domain glossary applied post-translation so machine output reads naturally to industry practitioners.
+POST_GLOSSARY: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"电网充电规则|电力网络充电规则|网络充电规则"), "电网输配电价/过网费规则"),
+    (re.compile(r"电网电价改革"), "电网输配电价改革"),
+    (re.compile(r"长期电力存储|长持续时间电力存储"), "长时电力储能"),
+    (re.compile(r"长期储能|较长持续时间储能|长持续时间储能"), "长时储能"),
+    (re.compile(r"电池存储"), "电池储能"),
+    (re.compile(r"电力存储"), "电力储能"),
+    (re.compile(r"能量存储|能源存储"), "储能"),
+    (re.compile(r"热能存储"), "热储能"),
+    (re.compile(r"飞轮存储"), "飞轮储能"),
+    (re.compile(r"抽水蓄能存储|抽水存储"), "抽水蓄能"),
+    (re.compile(r"固体电解质界面"), "固体电解质界面（SEI）"),
+    (re.compile(r"固体电解质(?!界面)"), "固态电解质"),
+    (re.compile(r"无阳极"), "无负极"),
+    (re.compile(r"硬碳阳极"), "硬碳负极"),
+    (re.compile(r"锂金属阳极"), "锂金属负极"),
+    (re.compile(r"复合阴极"), "复合正极"),
+    (re.compile(r"硫酸铁钠阴极"), "硫酸铁钠正极"),
+    (re.compile(r"高压阴极"), "高压正极"),
+    (re.compile(r"正极和固体电解质"), "正极与固态电解质"),
+    (re.compile(r"协调场继电器"), "配位场中继"),
+    (re.compile(r"互联队列|互连队列"), "并网排队队列"),
+    (re.compile(r"网格形成|成网型"), "构网型"),
+    (re.compile(r"电力购买协议"), "购电协议（PPA）"),
+    (re.compile(r"电池水平"), "电芯/电池层级"),
+    (re.compile(r"最终投资决定"), "最终投资决策（FID）"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*千兆瓦时"), r"\1 GWh"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*千兆瓦"), r"\1 GW"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*兆瓦时"), r"\1 MWh"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*兆瓦"), r"\1 MW"),
+    (re.compile(r"许多千兆瓦"), "数吉瓦"),
+]
+
+
+def normalize_storage_terminology(zh_text: str) -> str:
+    """Fix common literal machine-translation errors using an energy storage industry glossary."""
+    out = (zh_text or "").strip()
+    for rx, repl in POST_GLOSSARY:
+        out = rx.sub(repl, out)
+    # Fix generic cathode/anode literal translation when inside battery context
+    if re.search(r"电池|电芯|储能|正极|负极|电解质|锂|钠", out):
+        out = out.replace("阴极", "正极").replace("阳极", "负极")
+    return out
+
+
 def translate_en_to_zh(
     text: str,
     *,
     get_json: Callable[[str, float], Any] = _default_get_json,
     timeout: float = 10.0,
 ) -> tuple[str | None, str]:
-    """Translate English text into Chinese via free endpoints. Returns (translated, status)."""
+    """Translate English text into Chinese via free endpoints with domain glossary normalization."""
     cleaned = clean_source_summary(text)
     if not cleaned:
         return None, "empty"
@@ -116,7 +162,7 @@ def translate_en_to_zh(
     saw_429 = False
     for name, fn in (("google_gtx", translate_via_google_gtx), ("mymemory", translate_via_mymemory)):
         try:
-            zh = fn(cleaned, get_json=get_json, timeout=timeout)
+            zh = normalize_storage_terminology(fn(cleaned, get_json=get_json, timeout=timeout))
             return zh, name
         except urllib.error.HTTPError as exc:
             if exc.code == 429:

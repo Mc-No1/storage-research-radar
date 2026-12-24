@@ -1,5 +1,6 @@
 /** Core rendering: theme, navigation, share strip, item rows, inline detail drawers, and full archive loader. */
 import {
+  EVENT_TYPE_LABELS,
   ICON_BOOKMARK,
   ICON_BOOKMARK_FILL,
   ICON_CLOSE,
@@ -7,6 +8,7 @@ import {
   ICON_MOON,
   ICON_SUN,
   KIND_SHORT,
+  REGION_LABELS,
   SEG_COLOR,
   TECH_SHORT,
   THEME_KEY,
@@ -29,6 +31,7 @@ export const categoryName = id => state.categories.find(c => c.id === id)?.name 
 export const categoryShort = id => TECH_SHORT[id] || categoryName(id);
 export const kindLabel = id => state.kinds.find(k => k.id === id)?.name || id || '全部资讯';
 export const kindShort = id => KIND_SHORT[id] || kindLabel(id);
+export const regionLabel = id => REGION_LABELS[id] || id || '';
 
 export function applyTheme(theme) {
   const next = theme === 'dark' ? 'dark' : 'light';
@@ -48,6 +51,9 @@ export function resetAllFilters() {
   state.kind = '';
   state.category = '';
   state.region = '';
+  state.importance = '';
+  state.eventType = '';
+  state.journalTier = '';
   state.q = '';
   state.bookmarks = false;
   state.expandedId = null;
@@ -185,7 +191,9 @@ export function renderNavigation() {
   el('bookmarks-btn').setAttribute('aria-pressed', String(state.bookmarks));
   el('bookmarks-btn').innerHTML = state.bookmarks ? ICON_BOOKMARK_FILL : ICON_BOOKMARK;
 
-  const hasFilter = Boolean(state.kind || state.category || state.region || state.q || state.bookmarks);
+  const hasFilter = Boolean(
+    state.kind || state.category || state.region || state.importance || state.eventType || state.journalTier || state.q || state.bookmarks
+  );
   el('reset-btn').hidden = !hasFilter;
 
   if (state.bookmarks) el('page-title').textContent = '我的收藏';
@@ -204,7 +212,10 @@ export function renderNavigation() {
   const chips = [
     ['kind', state.kind, kindShort(state.kind)],
     ['category', state.category, categoryShort(state.category)],
-    ['region', state.region, state.region],
+    ['region', state.region, regionLabel(state.region)],
+    ['importance', state.importance, state.importance === 'P0' ? '仅看重磅 (P0)' : '仅看重点 (P0/P1)'],
+    ['eventType', state.eventType, EVENT_TYPE_LABELS[state.eventType] || state.eventType],
+    ['journalTier', state.journalTier, state.journalTier === 'top' ? '顶刊突破' : state.journalTier],
     ['q', state.q, state.q],
   ];
   for (const [k, v, label] of chips) {
@@ -217,6 +228,7 @@ export function renderNavigation() {
     btn.addEventListener('click', () => {
       state[k] = '';
       if (k === 'q') el('q').value = '';
+      if (k === 'region') el('region').value = '';
       state.expandedId = null;
       state.offset = 0;
       state.items = [];
@@ -257,15 +269,25 @@ export function rowMarkup(item, { showNewBadge = true } = {}) {
   const dateUnverified = !item.published_at || item.date_quality !== 'verified';
   const srcText = escapeText(item.source || item.publisher || '未知来源');
   const cap = dedupeCapacity(item.capacity_info);
+  const regLbl = item.region && item.region !== 'INTL' ? regionLabel(item.region) : '';
 
   const metaParts = [`<span class="meta-kind">${escapeText(kindShort(item.kind))}</span>`];
+  if (regLbl) metaParts.push(`<span class="meta-region">${escapeText(regLbl)}</span>`);
   if (primaryTag && primaryTag !== 'general') metaParts.push(`<span>${escapeText(categoryShort(primaryTag))}</span>`);
   metaParts.push(`<span>${srcText}</span>`);
   if (cap) metaParts.push(`<span>${escapeText(cap)}</span>`);
   if (item.doc_number) metaParts.push(`<span>${escapeText(item.doc_number)}</span>`);
 
   const flags = [];
+  if (item.importance_level === 'P0') {
+    const reasonTip = Array.isArray(item.importance_reasons) && item.importance_reasons.length
+      ? item.importance_reasons.join(' · ')
+      : '高影响力一手信号';
+    flags.push(`<span class="meta-flag p0" title="${escapeText(reasonTip)}">重磅</span>`);
+  }
   if (isFresh) flags.push('<span class="meta-flag new" title="上次查看后或最新批次新增">新</span>');
+  if (item.price_info) flags.push(`<span class="meta-flag price" title="披露单价/报价">${escapeText(item.price_info)}</span>`);
+  if (item.journal_tier === 'top') flags.push('<span class="meta-flag top-journal" title="顶级能源/材料学术期刊">顶刊</span>');
   if (item.solid_state_status === 'unverified') flags.push('<span class="meta-flag">全固态未确认</span>');
   if (item.is_preprint) flags.push('<span class="meta-flag">预印本</span>');
   if (item.kind === '政策文件' && item.policy_status && item.policy_status !== 'unknown') {
@@ -276,6 +298,11 @@ export function rowMarkup(item, { showNewBadge = true } = {}) {
     metaParts.push(`<span class="meta-stage">${escapeText(state.projectStages[item.project_stage] || item.project_stage)}</span>`);
   }
   if (item.attachment_url) flags.push(`<a class="meta-flag ok" href="${escapeText(safeUrl(item.attachment_url))}" target="_blank" rel="noopener noreferrer">PDF</a>`);
+
+  const entities = Array.isArray(item.entities) ? item.entities.slice(0, 2) : [];
+  for (const ent of entities) {
+    flags.push(`<button type="button" class="entity-pill" data-entity="${escapeText(ent)}" title="筛选与 ${escapeText(ent)} 相关的情报">${escapeText(ent)}</button>`);
+  }
 
   const shortSum = displaySummary(item, 160);
   const fullSum = displaySummary(item, 900);
@@ -288,9 +315,28 @@ export function rowMarkup(item, { showNewBadge = true } = {}) {
 
   const extraFacts = [];
   if (item.doc_number) extraFacts.push(`<div><dt>发文字号</dt><dd>${escapeText(item.doc_number)}</dd></div>`);
+  if (item.effective_date) extraFacts.push(`<div><dt>实施/截止日期</dt><dd>${escapeText(item.effective_date)}</dd></div>`);
+  if (item.price_info) extraFacts.push(`<div><dt>披露报价</dt><dd>${escapeText(item.price_info)}</dd></div>`);
   if (cap) extraFacts.push(`<div><dt>涉及规模</dt><dd>${escapeText(cap)}</dd></div>`);
+  if (Array.isArray(item.entities) && item.entities.length) {
+    extraFacts.push(`<div><dt>涉及企业/机构</dt><dd>${escapeText(item.entities.join('、'))}</dd></div>`);
+  }
+  if (Array.isArray(item.importance_reasons) && item.importance_reasons.length) {
+    extraFacts.push(`<div><dt>信号维度</dt><dd>${escapeText(item.importance_reasons.join(' · '))}</dd></div>`);
+  }
   if (item.solid_state_status === 'unverified') extraFacts.push(`<div><dt>固态确认状态</dt><dd>待核验（原文未明确全固态）</dd></div>`);
   if (item.fetched_at) extraFacts.push(`<div><dt>收录时间</dt><dd>${escapeText(formatShortTime(item.fetched_at))}</dd></div>`);
+
+  const related = Array.isArray(item.related_items) ? item.related_items : [];
+  const clusterOpen = Boolean(state.expandedClusters[item.id]);
+  const clusterMarkup = related.length
+    ? `<div class="cluster-bar">
+        <button type="button" class="cluster-toggle" data-cluster-toggle="${escapeText(item.id)}" aria-expanded="${clusterOpen}">
+          ${clusterOpen ? '收起' : `+${related.length} 篇关联报道 / 解读`}
+        </button>
+        ${clusterOpen ? `<ul class="cluster-list">${related.map(r => `<li><a href="${escapeText(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${escapeText(r.title)}</a><span>${escapeText(r.source || '')}${r.published_at ? ` · ${escapeText(r.published_at)}` : ''}</span></li>`).join('')}</ul>` : ''}
+      </div>`
+    : '';
 
   return `<article class="row${isOpen ? ' is-open' : ''}${isFresh ? ' is-new' : ''}">
     <div class="row-main">
@@ -305,6 +351,7 @@ export function rowMarkup(item, { showNewBadge = true } = {}) {
         <h3 class="row-title"><a href="${escapeText(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">${escapeText(item.title)}</a></h3>
         <div class="row-meta">${metaParts.join('<span class="meta-sep">·</span>')}${flags.join('')}</div>
         ${shortSum && !isOpen ? `<p class="row-summary">${escapeText(shortSum)}</p>` : ''}
+        ${clusterMarkup}
       </div>
     </div>
     ${isOpen ? `<div class="row-detail" id="${detailId}">
@@ -338,6 +385,26 @@ export function bindRowEvents(container, rerender, focusId = null) {
       const id = btn.dataset.collapse;
       state.expandedId = null;
       rerender(id);
+    });
+  }
+  for (const btn of container.querySelectorAll('[data-cluster-toggle]')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.clusterToggle;
+      state.expandedClusters[id] = !state.expandedClusters[id];
+      rerender();
+    });
+  }
+  for (const btn of container.querySelectorAll('[data-entity]')) {
+    btn.addEventListener('click', () => {
+      const ent = btn.dataset.entity || '';
+      state.q = state.q === ent ? '' : ent;
+      el('q').value = state.q;
+      state.bookmarks = false;
+      state.expandedId = null;
+      state.offset = 0;
+      state.items = [];
+      renderNavigation();
+      activeReloader();
     });
   }
   for (const btn of container.querySelectorAll('[data-save]')) {
@@ -417,6 +484,9 @@ export async function load(append = false) {
       if (state.kind) qs.set('kind', state.kind);
       if (state.category) qs.set('tech', state.category);
       if (state.region) qs.set('region', state.region);
+      if (state.importance) qs.set('importance', state.importance);
+      if (state.eventType) qs.set('event_type', state.eventType);
+      if (state.journalTier) qs.set('journal_tier', state.journalTier);
       if (state.q.trim()) qs.set('q', state.q.trim());
     }
     const d = await api('/api/items?' + qs.toString());
@@ -450,8 +520,8 @@ export function updateMetaTimestamps(onMetaUpdated = null) {
   const schedNote = document.querySelector('.health-copy small');
   if (schedNote) {
     schedNote.textContent = s.static_mode
-      ? `Pages 快照 · ${s.schedule_time || '08:00'} 更新`
-      : `每日 ${s.schedule_time || '08:00'} 更新`;
+      ? 'Pages 快照 · 07:37 / 19:37 更新'
+      : `每日 ${s.schedule_time || '07:37'} 更新`;
   }
   const snapshotNote = s.static_mode && s.exported_at && s.exported_at !== s.last_success_at
     ? ` · 快照发布 ${formatShortTime(s.exported_at)}`

@@ -512,8 +512,74 @@ def fetch_arxiv_rss(window_days: int, batch: str) -> tuple[list[dict[str, Any]],
     return records, candidates
 
 
+TOP_STORAGE_ISSNS = [
+    ("1754-5692", "Energy & Environmental Science"),
+    ("1614-6832", "Advanced Energy Materials"),
+    ("2405-8297", "Energy Storage Materials"),
+    ("2380-8195", "ACS Energy Letters"),
+]
+
+
+def fetch_top_storage_journals(window_days: int, batch: str) -> tuple[list[dict[str, Any]], int]:
+    """Dedicated Crossref ISSN query across premier energy storage journals (EES, AEM, ESM, ACS Energy Lett.)."""
+    today = config.shanghai_now().date()
+    start = (today - dt.timedelta(days=max(window_days, 60))).isoformat()
+    until = today.isoformat()
+    issn_filter = ",".join(f"issn:{issn}" for issn, _ in TOP_STORAGE_ISSNS)
+    params = urllib.parse.urlencode(
+        {
+            "filter": f"{issn_filter},from-pub-date:{start},until-pub-date:{until},type:journal-article",
+            "sort": "published",
+            "order": "desc",
+            "rows": 30,
+            "select": "DOI,title,published,published-online,published-print,abstract,container-title,type",
+        }
+    )
+    resp = fetch_url("https://api.crossref.org/works?" + params, timeout=24, retries=2)
+    items = json.loads(resp.text()).get("message", {}).get("items", [])
+    records: list[dict[str, Any]] = []
+    seen_dois: set[str] = set()
+    for it in items:
+        doi = (it.get("DOI") or "").strip().lower()
+        if not doi or doi in seen_dois:
+            continue
+        title = clean_text((it.get("title") or [""])[0])
+        abstract = clean_text(it.get("abstract") or "")[:700]
+        if not title or not is_storage_relevant(title, abstract):
+            continue
+        pub_obj = it.get("published-online") or it.get("published-print") or it.get("published") or {}
+        parts = (pub_obj.get("date-parts") or [[]])[0]
+        pub_date, prec = parse_date_parts(parts)
+        ev = "crossref-top:published-online" if it.get("published-online") else ("crossref-top:published-print" if it.get("published-print") else "crossref-top:published")
+        journal = clean_text((it.get("container-title") or [""])[0]) or "Top Storage Journal"
+        seen_dois.add(doi)
+        records.append(
+            {
+                "title": title,
+                "url": "https://doi.org/" + urllib.parse.quote(doi, safe="/"),
+                "doi": doi,
+                "source": f"顶刊 · {journal}",
+                "publisher": journal,
+                "kind": "研究论文",
+                "sub_kind": "top-journal-article",
+                "published_at": pub_date,
+                "published_precision": prec,
+                "date_quality": "verified" if pub_date else "unverified",
+                "date_evidence": ev if pub_date else None,
+                "summary": abstract or None,
+                "region": "INTL",
+                "language": "en",
+                "credibility_tier": "S0",
+                "verification_status": "verified" if pub_date else "metadata_only",
+                "ingest_batch": batch,
+            }
+        )
+    return records, len(items)
+
+
 def get_research_connectors() -> list[ConnectorSpec]:
     return [
+        ConnectorSpec("top_storage_journals", "顶刊直通 · EES/AEM/ESM/ACS Energy Lett.", "研究论文", "https://api.crossref.org/works", "en", "INTL", "Crossref ISSN API", "S0", fetch_top_storage_journals),
         ConnectorSpec("crossref", "Crossref · 科研论文", "研究论文", "https://api.crossref.org/works", "en", "INTL", "API", "S0", fetch_crossref),
         ConnectorSpec("openalex", "OpenAlex · 科研论文", "研究论文", "https://api.openalex.org/works", "en", "INTL", "API", "S0", fetch_openalex),
         ConnectorSpec("europepmc", "Europe PMC · 论文与预印本", "研究论文", "https://www.ebi.ac.uk/europepmc/webservices/rest/search", "en", "INTL", "API", "S0", fetch_europepmc),

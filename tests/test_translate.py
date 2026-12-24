@@ -11,6 +11,7 @@ from radar.storage import connect, query_items, setup, upsert_item
 from radar.translate import (
     clean_source_summary,
     has_enough_cjk,
+    normalize_storage_terminology,
     translate_en_to_zh,
     translate_missing_summaries,
     translate_via_google_gtx,
@@ -29,6 +30,10 @@ class TranslateTests(unittest.TestCase):
         self.assertEqual(
             clean_source_summary("Battery auction awards 12 GW. The post Italy awards 12 GW appeared first on pv magazine Global ."),
             "Battery auction awards 12 GW.",
+        )
+        self.assertEqual(
+            normalize_storage_terminology("德国修订长期储能与电池存储的电网充电规则，推进无阳极固态电池最终投资决定。"),
+            "德国修订长时储能与电池储能的电网输配电价/过网费规则，推进无负极固态电池最终投资决策（FID）。",
         )
 
         # google_gtx valid payload

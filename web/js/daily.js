@@ -1,5 +1,5 @@
 /** Human-friendly "每日新增" view module: date timeline, brief header, grouped reading, copy digest, and seen tracking. */
-import { ICON_CHECK, ICON_CHEVRON, ICON_COPY, KIND_ORDER, KIND_SHORT, SEG_COLOR } from './constants.js';
+import { EVENT_TYPE_LABELS, ICON_CHECK, ICON_CHEVRON, ICON_COPY, KIND_ORDER, KIND_SHORT, REGION_LABELS, SEG_COLOR } from './constants.js';
 import {
   api,
   countUnseenForItems,
@@ -20,12 +20,14 @@ import {
 } from './render.js';
 import {
   copyTextToClipboard,
+  dedupeCapacity,
   displaySummary,
   el,
   escapeText,
   formatClockTime,
   formatDate,
   relativeDayLabel,
+  safeUrl,
   shortMonthDay,
 } from './utils.js';
 
@@ -39,6 +41,9 @@ export function setDailyHandlers({ switchView } = {}) {
 
 function getFilteredDailyItems(items) {
   const q = state.q.trim().toLowerCase();
+  const impSet = state.importance
+    ? new Set(state.importance.split(',').map(x => x.trim().toUpperCase()).filter(Boolean))
+    : null;
   const filtered = (items || []).filter(it => {
     if (state.kind && it.kind !== state.kind) return false;
     if (state.category) {
@@ -46,13 +51,22 @@ function getFilteredDailyItems(items) {
       if (!tags.includes(state.category)) return false;
     }
     if (state.region && it.region !== state.region) return false;
+    if (impSet && !impSet.has(String(it.importance_level || 'P2').toUpperCase())) return false;
+    if (state.eventType && it.event_type !== state.eventType) return false;
+    if (state.journalTier && it.journal_tier !== state.journalTier) return false;
     if (q) {
-      const hay = [it.title, it.summary, it.summary_zh, it.source, it.doc_number, it.doi].map(x => String(x || '').toLowerCase());
+      const ents = Array.isArray(it.entities) ? it.entities.join(' ') : '';
+      const hay = [it.title, it.summary, it.summary_zh, it.source, it.doc_number, it.doi, ents, it.price_info].map(x => String(x || '').toLowerCase());
       if (!hay.some(x => x.includes(q))) return false;
     }
     return true;
   });
   filtered.sort((a, b) => {
+    if (state.sort === 'importance') {
+      return (Number(b.importance_score) || 0) - (Number(a.importance_score) || 0)
+        || String(b.published_at || '').localeCompare(String(a.published_at || ''))
+        || String(b.fetched_at || '').localeCompare(String(a.fetched_at || ''));
+    }
     if (state.sort === 'fetched') {
       return String(b.fetched_at || '').localeCompare(String(a.fetched_at || ''))
         || String(b.published_at || '').localeCompare(String(a.published_at || ''));
@@ -66,39 +80,81 @@ function getFilteredDailyItems(items) {
   return filtered;
 }
 
+function briefItemBadges(it) {
+  const rawTags = Array.isArray(it.tech_tags) && it.tech_tags.length
+    ? it.tech_tags
+    : [it.primary_category || it.category];
+  const tagLabels = [...new Set(rawTags.filter(t => t && t !== 'general').map(t => categoryShort(t)))];
+  if (it.solid_state_status === 'unverified') tagLabels.push('全固态未确认');
+  const ents = Array.isArray(it.entities) ? it.entities.slice(0, 2) : [];
+  const bits = [];
+  if (tagLabels.length) bits.push(tagLabels.slice(0, 2).join('/'));
+  if (ents.length) bits.push(ents.join('·'));
+  if (it.price_info) bits.push(it.price_info);
+  else {
+    const cap = dedupeCapacity(it.capacity_info);
+    if (cap) bits.push(cap);
+  }
+  return bits.length ? ` [${bits.join(' | ')}]` : '';
+}
+
 export function buildMarkdownBrief(dayMeta, items) {
   const todayKey = state.dailyData?.today_date || '';
   const rel = dayMeta ? relativeDayLabel(dayMeta.date, todayKey) : { label: '', weekday: '' };
+  const p0n = items.filter(x => x.importance_level === 'P0').length;
+  const p1n = items.filter(x => x.importance_level === 'P1').length;
+  const sigNote = (p0n || p1n) ? `（重磅 ${p0n} · 重点 ${p1n}）` : '';
   const heading = dayMeta
-    ? `【储能研究雷达 · ${dayMeta.date} ${rel.label} ${rel.weekday} 新增 ${items.length} 条】`
-    : `【储能研究雷达 · 新增情报 ${items.length} 条】`;
+    ? `【储能研究雷达 · ${dayMeta.date} ${rel.label} ${rel.weekday} 新增 ${items.length} 条${sigNote}】`
+    : `【储能研究雷达 · 新增情报 ${items.length} 条${sigNote}】`;
   const lines = [heading];
-  if (state.kind || state.category || state.region || state.q.trim()) {
+  if (state.kind || state.category || state.region || state.importance || state.eventType || state.journalTier || state.q.trim()) {
     const f = [
       state.kind ? kindLabel(state.kind) : '',
       state.category ? categoryShort(state.category) : '',
-      state.region || '',
+      state.region ? (REGION_LABELS[state.region] || state.region) : '',
+      state.importance ? '仅看重点(P0/P1)' : '',
+      state.eventType ? (EVENT_TYPE_LABELS[state.eventType] || state.eventType) : '',
+      state.journalTier === 'top' ? '顶刊突破' : '',
       state.q.trim() ? `关键词:${state.q.trim()}` : '',
     ].filter(Boolean).join(' / ');
     lines.push(`筛选：${f}`);
   }
   lines.push('');
 
-  for (const kindId of KIND_ORDER) {
+  const topSignals = items
+    .filter(x => x.importance_level === 'P0' || x.importance_level === 'P1')
+    .sort((a, b) => (Number(b.importance_score) || 0) - (Number(a.importance_score) || 0)
+      || String(b.published_at || '').localeCompare(String(a.published_at || '')))
+    .slice(0, 5);
+  if (topSignals.length) {
+    lines.push('## 一、今日核心信号（Top 5）');
+    topSignals.forEach((it, idx) => {
+      const lvl = it.importance_level === 'P0' ? '重磅' : '重点';
+      const dt = formatDate(it.published_at, it.published_precision, it.date_quality);
+      const src = it.source || it.publisher || '';
+      const meta = `${src}${dt && dt !== '日期未核实' ? ` · ${dt}` : ''}`;
+      lines.push(`${idx + 1}. 【${lvl}·${kindShort(it.kind)}】${it.title}${briefItemBadges(it)}${meta ? `（${meta}）` : ''}`);
+      const reasons = Array.isArray(it.importance_reasons) && it.importance_reasons.length ? it.importance_reasons.slice(0, 3).join(' / ') : '';
+      const briefSum = displaySummary(it, 130);
+      const subBits = [reasons, briefSum && briefSum !== String(it.title || '').trim() ? briefSum : ''].filter(Boolean);
+      if (subBits.length) lines.push(`   ${subBits.join('｜')}`);
+      if (it.url) lines.push(`   ${it.url}`);
+    });
+    lines.push('');
+  }
+
+  const execOrder = ['政策文件', '产业动态', '市场报告', '研究论文'];
+  for (const kindId of execOrder) {
     const group = items.filter(it => it.kind === kindId);
     if (!group.length) continue;
     lines.push(`## ${kindLabel(kindId)}（${group.length}）`);
     for (const it of group.slice(0, 30)) {
       const dt = formatDate(it.published_at, it.published_precision, it.date_quality);
       const src = it.source || it.publisher || '';
-      const rawTags = Array.isArray(it.tech_tags) && it.tech_tags.length
-        ? it.tech_tags
-        : [it.primary_category || it.category];
-      const tagLabels = [...new Set(rawTags.filter(Boolean).map(t => categoryShort(t)))];
-      if (it.solid_state_status === 'unverified') tagLabels.push('全固态未确认');
-      const tagText = tagLabels.length ? ` [${tagLabels.join(' / ')}]` : '';
       const meta = `${src}${dt && dt !== '日期未核实' ? ` · ${dt}` : ''}`;
-      lines.push(`- ${it.title}${tagText}${meta ? `（${meta}）` : ''}`);
+      const prefix = it.importance_level === 'P0' ? '[重磅] ' : '';
+      lines.push(`- ${prefix}${it.title}${briefItemBadges(it)}${meta ? `（${meta}）` : ''}`);
       const briefSum = displaySummary(it, 140);
       if (briefSum && briefSum !== String(it.title || '').trim()) {
         lines.push(`  摘要：${briefSum}`);
@@ -413,7 +469,7 @@ function renderDailyBriefHeader(dayMeta, filteredItems, rawItems) {
   top.append(headingWrap, actions);
   brief.append(top);
 
-  // Quick kind breakdown pills for the selected single day
+  // Quick kind breakdown pills & executive signal filters for the selected single day
   if (state.dailySelectedDate !== 'all' && dayMeta) {
     const kindRow = document.createElement('div');
     kindRow.className = 'daily-kind-pills';
@@ -442,6 +498,115 @@ function renderDailyBriefHeader(dayMeta, filteredItems, rawItems) {
       kindRow.append(pill);
     }
     brief.append(kindRow);
+
+    const p0p1Count = rawItems.filter(x => x.importance_level === 'P0' || x.importance_level === 'P1').length;
+    const tenderCount = rawItems.filter(x => x.event_type === 'bidding_price').length;
+    const dealCount = rawItems.filter(x => x.event_type === 'order_contract').length;
+    const safetyCount = rawItems.filter(x => x.event_type === 'safety_incident').length;
+    const capitalCount = rawItems.filter(x => x.event_type === 'capital_earnings').length;
+    const consultCount = rawItems.filter(x => x.event_type === 'consultation').length;
+    const topJournalCount = rawItems.filter(x => x.journal_tier === 'top').length;
+
+    const signalDefs = [
+      { key: 'importance', val: 'P0,P1', label: '仅看重点 (P0/P1)', count: p0p1Count },
+      { key: 'eventType', val: 'consultation', label: '征求意见', count: consultCount },
+      { key: 'eventType', val: 'bidding_price', label: '招中标/报价', count: tenderCount },
+      { key: 'eventType', val: 'order_contract', label: '大单/签约', count: dealCount },
+      { key: 'eventType', val: 'safety_incident', label: '安全警示', count: safetyCount },
+      { key: 'eventType', val: 'capital_earnings', label: '资本/财报', count: capitalCount },
+      { key: 'journalTier', val: 'top', label: '顶刊突破', count: topJournalCount },
+    ];
+    const sigRow = document.createElement('div');
+    sigRow.className = 'daily-signal-pills';
+    sigRow.setAttribute('aria-label', '高价值信号快捷筛选');
+    for (const def of signalDefs) {
+      const active = state[def.key] === def.val;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `signal-pill${active ? ' active' : ''}${def.count === 0 ? ' is-zero' : ''}`;
+      btn.setAttribute('aria-pressed', String(active));
+      btn.innerHTML = `<span>${escapeText(def.label)}</span><strong>${def.count}</strong>`;
+      btn.addEventListener('click', () => {
+        state[def.key] = active ? '' : def.val;
+        renderNavigation();
+        renderDailyView();
+      });
+      sigRow.append(btn);
+    }
+    brief.append(sigRow);
+  }
+}
+
+function renderTopSignals(filteredItems, rawItems) {
+  const box = el('daily-top-signals');
+  if (!box) return;
+  if (state.dailySelectedDate === 'all' || !rawItems.length) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  const sourcePool = filteredItems.length ? filteredItems : rawItems;
+  const topList = sourcePool
+    .filter(x => x.importance_level === 'P0' || x.importance_level === 'P1')
+    .sort((a, b) => (Number(b.importance_score) || 0) - (Number(a.importance_score) || 0)
+      || String(b.published_at || '').localeCompare(String(a.published_at || '')))
+    .slice(0, 5);
+  if (!topList.length) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  const p0Total = sourcePool.filter(x => x.importance_level === 'P0').length;
+  const p1Total = sourcePool.filter(x => x.importance_level === 'P1').length;
+
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="top-signals-head">
+      <div class="top-signals-title">
+        <strong>今日必读重点</strong>
+        <span class="top-signals-sub">按权威度、政策状态、报价/规模与安全影响自动排序 · 重磅 ${p0Total} · 重点 ${p1Total}</span>
+      </div>
+      <button type="button" class="top-signals-filter" id="top-signals-only-btn">
+        ${state.importance === 'P0,P1' ? '显示当日全部' : '仅看重点列表'}
+      </button>
+    </div>
+    <ol class="top-signals-list">
+      ${topList.map((it, i) => {
+        const isP0 = it.importance_level === 'P0';
+        const reg = it.region && it.region !== 'INTL' ? (REGION_LABELS[it.region] || it.region) : '';
+        const reasons = Array.isArray(it.importance_reasons) ? it.importance_reasons.slice(0, 3) : [];
+        const sum = displaySummary(it, 120);
+        const showSum = sum && sum !== String(it.title || '').trim();
+        const metaBits = [
+          kindShort(it.kind),
+          reg,
+          it.source || it.publisher || '',
+          it.price_info || dedupeCapacity(it.capacity_info) || '',
+        ].filter(Boolean);
+        return `<li class="top-signal-item">
+          <span class="top-signal-rank">${i + 1}</span>
+          <div class="top-signal-body">
+            <div class="top-signal-line">
+              <span class="meta-flag ${isP0 ? 'p0' : 'ok'}">${isP0 ? '重磅' : '重点'}</span>
+              <a class="top-signal-link" href="${escapeText(safeUrl(it.url))}" target="_blank" rel="noopener noreferrer">${escapeText(it.title)}</a>
+            </div>
+            <div class="top-signal-meta">
+              <span>${escapeText(metaBits.join(' · '))}</span>
+              ${reasons.map(r => `<span class="signal-reason">${escapeText(r)}</span>`).join('')}
+            </div>
+            ${showSum ? `<p class="top-signal-summary">${escapeText(sum)}</p>` : ''}
+          </div>
+        </li>`;
+      }).join('')}
+    </ol>`;
+
+  const onlyBtn = el('top-signals-only-btn');
+  if (onlyBtn) {
+    onlyBtn.addEventListener('click', () => {
+      state.importance = state.importance === 'P0,P1' ? '' : 'P0,P1';
+      renderNavigation();
+      renderDailyView();
+    });
   }
 }
 
@@ -522,12 +687,14 @@ export function renderDailyView(focusId = null) {
   renderDateStrip();
 
   if (state.dailyLoading && !state.dailyData) {
+    renderTopSignals([], []);
     container.innerHTML = '<div class="empty">正在汇总每日新增情报…</div>';
     return;
   }
   const d = state.dailyData;
   const days = d?.days || [];
   if (!days.length) {
+    renderTopSignals([], []);
     el('results-count').textContent = '0 条新增';
     container.innerHTML = '<div class="empty"><strong>暂无收录记录</strong>点击右上角“手动刷新”执行一次数据采集。</div>';
     return;
@@ -536,6 +703,7 @@ export function renderDailyView(focusId = null) {
   // Multi-day accordion timeline mode
   if (state.dailySelectedDate === 'all') {
     renderDailyBriefHeader(null, [], []);
+    renderTopSignals([], []);
     el('results-count').textContent = `${days.length} 个收录日期`;
     const wraps = [];
     for (const dayMeta of days) {
@@ -603,9 +771,15 @@ export function renderDailyView(focusId = null) {
   const rawItems = state.dailyAllItemsByDate[dayMeta.date] || state.dailyItems || [];
   const filtered = getFilteredDailyItems(rawItems);
   renderDailyBriefHeader(dayMeta, filtered, rawItems);
-  el('results-count').textContent = filtered.length === dayMeta.total
-    ? `当日新增 ${dayMeta.total} 条`
-    : `匹配 ${filtered.length} / ${dayMeta.total} 条`;
+  renderTopSignals(filtered, rawItems);
+  const foldedCount = Math.max(0, (dayMeta.total || 0) - rawItems.length);
+  if (filtered.length === rawItems.length) {
+    el('results-count').textContent = foldedCount > 0
+      ? `当日新增 ${dayMeta.total} 条（已合并 ${foldedCount} 篇关联报道）`
+      : `当日新增 ${dayMeta.total} 条`;
+  } else {
+    el('results-count').textContent = `匹配 ${filtered.length} / ${rawItems.length} 条`;
+  }
 
   if (state.dailyLoading && !rawItems.length) {
     container.innerHTML = '<div class="empty">正在读取当日新增条目…</div>';

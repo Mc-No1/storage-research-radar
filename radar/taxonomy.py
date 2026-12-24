@@ -10,7 +10,7 @@ STORAGE_CORE_RE = re.compile(
     r"全固态|半固态|准固态|固态电池|液流电池|钠离子电池|锂离子电池|锂电池|锂硫|锂金属|"
     r"磷酸铁锂|三元电池|电芯|电池包|电池系统|电池回收|动力电池|储能电池|储能电站|独立储能|"
     r"光储|源网荷储|构网型|虚拟电厂|电力现货|辅助服务|容量电价|容量补偿|峰谷电价|调峰调频|"
-    r"energy\s+storage|grid\s+storage|battery\s+storage|\bbess\b|long[- ]duration\s+storage|"
+    r"energy\s+storage|electricity\s+storage|grid\s+storage|battery\s+storage|\bbess\b|\bldes\b|long[- ]duration\s+(?:energy|electricity)?\s*storage|"
     r"solid[- ]state\s+(?:(?:lithium|li|sodium|na|metal|oxide|sulfide|halide|polymer|ceramic)\s+)?batter|all[- ]solid[- ]state|redox\s+flow|flow\s+batter|"
     r"lithium\s+batter|li[- ]?metal\s+batter|solid\s+electrolyte|"
     r"pumped[- ]?(?:hydro|storage)|compressed[- ]air\s+(?:energy\s+)?storage|liquid[- ]air\s+storage|"
@@ -22,10 +22,10 @@ STORAGE_CORE_RE = re.compile(
     re.I,
 )
 POLICY_INDIRECT_RE = re.compile(
-    r"新型电力系统|统一电力市场|电力市场|需求侧响应|电力安全|碳达峰|碳中和|绿色转型|"
-    r"能源转型|可再生能源消纳|电力交易|氢能产业|新能源发电|"
+    r"新型电力系统|统一电力市场|电力市场|电力并网|需求侧响应|碳达峰|碳中和|绿色转型|"
+    r"能源转型|可再生能源消纳|电力交易|氢能产业|新能源发电|电力安全事故.*条例|"
     r"grid\s+interconnection|power\s+market|capacity\s+market|clean\s+energy\s+transition|"
-    r"electrification.*grid|hydrogen\s+delegated|ancillary\s+services",
+    r"electrification.*grid|hydrogen\s+delegated|ancillary\s+services|section\s+232|45x|48e|45y|battery\s+regulation",
     re.I,
 )
 
@@ -118,24 +118,40 @@ DASH_TRANS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013
 
 NOISE_RE = re.compile(
     r"快递包装|"
-    r"^\s*(?:correction|corrigendum|erratum|retraction|addendum)\s*(?:to|:|\b)",
+    r"^\s*(?:correction|corrigendum|erratum|retraction|addendum)\s*(?:to|:|\b)|"
+    r"^\s*喜报[｜|：:！!]|(?:获评|荣获).{0,10}瞪羚企业|圣诞树亮了|"
+    r"^\s*Best\s+of\s+ESN\b|exclusive\s+Guest\s+Blogs|^\s*Sponsored\s*:|Podcast\s+episode|"
+    r"深学细悟|学习贯彻.{0,20}全会|宣贯培训|党建引领|主题教育|慰问活动|工资总额|标识设计方案",
+    re.I,
+)
+JUNK_VENUE_RE = re.compile(
+    r"Journal\s+of\s+Chemical\s+Education|Applied\s+and\s+Computational\s+Engineering|"
+    r"International\s+Journal\s+of\s+Creative\s+and\s+Open\s+Research|Zenodo",
     re.I,
 )
 PEROVSKITE_SOLAR_RE = re.compile(r"perovskite\s+solar\s+cell", re.I)
 STORAGE_OVERRIDE_RE = re.compile(r"\bbatter|energy\s+storage|\bbess\b|supercapacitor|储能|蓄电池", re.I)
 CYBER_FREQ_RE = re.compile(r"frequency\s+disturbances.*cyber-physical\s+power", re.I)
+SUMMARY_LITHIUM_RE = re.compile(r"磷酸铁锂|\blfp\b|lifepo4|lithium[- ]ion|li[- ]ion|三元锂|锂离子电池", re.I)
+SUMMARY_GRID_BESS_RE = re.compile(
+    r"\bbess\b|battery\s+energy\s+storage|utility[- ]scale\s+(?:battery|storage)|"
+    r"grid[- ]scale\s+(?:battery|storage)|capacity\s+market\s+auction|电网侧储能|独立储能|构网型储能|长时储能|\bldes\b",
+    re.I,
+)
 
 
 def normalize_dashes(text: str) -> str:
     return (text or "").translate(DASH_TRANS)
 
 
-def is_noise_item(title: str, summary: str = "", kind: str = "") -> bool:
-    """Reject confirmed off-topic or non-primary records (errata, packaging, pure solar cells)."""
+def is_noise_item(title: str, summary: str = "", kind: str = "", source: str = "") -> bool:
+    """Reject confirmed off-topic, PR fluff, non-policy propaganda, or junk-venue records."""
     t = normalize_dashes(title or "").strip()
     if not t:
         return True
     if NOISE_RE.search(t):
+        return True
+    if kind == "研究论文" and source and JUNK_VENUE_RE.search(source):
         return True
     if PEROVSKITE_SOLAR_RE.search(t) and not STORAGE_OVERRIDE_RE.search(t):
         return True
@@ -240,6 +256,26 @@ def classify_tech(title: str, summary: str = "", suggested: str = "general") -> 
     if LONG_DURATION_RE.search(t):
         tags.append("long-duration")
 
+    # Summary fallback for non-solid-state industry/policy/report items to reduce over-broad 'general' bucket
+    if not tags and s:
+        if FLOW_RE.search(s):
+            tags.append("flow")
+        if PHYSICAL_RE.search(s):
+            tags.append("physical")
+        if SOLAR_RE.search(s):
+            tags.append("solar-storage")
+        if HYDROGEN_RE.search(s):
+            tags.append("hydrogen")
+        if ELECTROCHEM_RE.search(s):
+            tags.append("electrochemical")
+        if SUMMARY_LITHIUM_RE.search(s) and not AMBIGUOUS_SOLID_RE.search(s):
+            tags.append("li-other")
+            solid_status = "confirmed_non_all_solid"
+        if LONG_DURATION_RE.search(s) or SUMMARY_GRID_BESS_RE.search(s):
+            tags.append("long-duration")
+    elif not tags and SUMMARY_GRID_BESS_RE.search(t):
+        tags.append("long-duration")
+
     # Deduplicate while preserving priority order
     seen: set[str] = set()
     uniq_tags = [x for x in tags if not (x in seen or seen.add(x))]
@@ -263,7 +299,7 @@ def detect_policy_status(title: str, doc_type: str = "") -> str:
     text = f"{title or ''} {doc_type or ''}"
     if re.search(r"废止|失效|repeal", text, re.I):
         return "repealed"
-    if re.search(r"征求意见|公开征求|意见稿|proposed\s+rule|call\s+for\s+feedback|draft\s+regulation", text, re.I):
+    if re.search(r"征求意见|公开征求|意见稿|proposed\s+rule|call\s+for\s+feedback|draft\s+regulation|request\s+for\s+public\s+comments|consultation", text, re.I):
         return "consultation"
     if re.search(r"解读|答记者问|图解|一图读懂", text, re.I):
         return "interpretation"
@@ -271,7 +307,7 @@ def detect_policy_status(title: str, doc_type: str = "") -> str:
         return "draft"
     if re.search(r"已生效|现行有效|施行|effective\s+date", text, re.I):
         return "effective"
-    if re.search(r"印发|发布|通知|批复|办法|条例|规定|指导意见|实施方案|行动方案|final\s+rule|notice|order", text, re.I):
+    if re.search(r"印发|发布|通知|批复|办法|条例|规定|指导意见|实施方案|行动方案|监管规则|final\s+rule|rule\b|notice|order", text, re.I):
         return "published"
     return "unknown"
 
@@ -282,9 +318,9 @@ def detect_project_stage(title: str, summary: str = "") -> str:
         return "commissioned"
     if re.search(r"开工|开建|封顶|吊装|在建|under\s+construction|breaks\s+ground|groundbreaking", text, re.I):
         return "under_construction"
-    if re.search(r"招标|中标|采购|候选人|开标|tender|procurement|\brfp\b|contract\s+award", text, re.I):
+    if re.search(r"招标|中标|采购|框采|集采|候选人|开标|拍卖|tender|auction|procurement|\brfp\b|contract\s+award", text, re.I):
         return "bidding"
-    if re.search(r"签约|签署|达成合作|战略合作|协议|ppa\b|offtake|signs\s+deal|agreement", text, re.I):
+    if re.search(r"签约|签署|达成合作|战略合作|协议|大单|ppa\b|offtake|signs\s+deal|agreement|supply\s+agreement", text, re.I):
         return "signed"
     if re.search(r"规划|拟建|备案|核准|环评|公示|计划建设|planned|proposes|approval|announces\s+plan", text, re.I):
         return "planned"
@@ -308,13 +344,15 @@ def detect_language(text: str) -> str:
 
 
 def detect_policy_or_industry(title: str) -> str:
-    """Split NEA/portal items accurately into policy vs industry announcements."""
+    """Split NEA/portal items accurately into policy vs report vs industry announcements."""
     t = title or ""
+    if re.search(r"发展报告|白皮书|蓝皮书", t) and not re.search(r"解读|印发|通知", t):
+        return "市场报告"
     if re.search(
         r"征求意见|印发|通知|办法|规范|规划|实施方案|行动方案|工作指引|条例|规定|批复|意见|答记者问|解读",
         t,
     ):
         return "政策文件"
-    if re.search(r"项目|装机|并网|投产|招标|中标|签约|扩产|建档立卡|统计|情况的公告", t):
+    if re.search(r"项目|装机|并网|投产|招标|中标|签约|扩产|建档立卡|统计|同比|电量|情况的公告", t):
         return "产业动态"
     return "政策文件"

@@ -1,61 +1,72 @@
-# 储能研究雷达 v3.3｜真实信息源清单与实测状态（SOURCES.md）
+# 储能研究雷达 v3.4｜真实信息源清单与实测状态（SOURCES.md）
 
-最新云端验证日期：2026-12-23（`exported_at: 2026-12-23T05:05:54+00:00`，北京时间 `13:05`，GitHub Actions `run #51252562877`）｜线上地址：https://mc-no1.github.io/storage-research-radar/
+最新实测日期：2026-12-24（北京时间）｜线上地址：https://mc-no1.github.io/storage-research-radar/ ｜RSS 订阅：`https://mc-no1.github.io/storage-research-radar/feed.xml`
 
-入库去重总量：**553 条**（科研 `163` · 市场报告 `22` · 政策文件 `48` · 产业动态 `320`）｜日期已核验：**553 / 553（100.0%）**｜云端健康状态：**24 / 24 全部正常（0 失败）**
+入库去重总量：**671 条**（产业动态 `371` · 科研进展 `179` · 政策文件 `97` · 市场报告 `24`）｜日期已核验：**671 / 671（100.0%）**｜信息源总数：**34 个（全部 100% 免费、零付费 API）**
 
-> **信源分级与核验说明**（依据 `empirical-web-research`）：
-> - **S0（一手权威）**：`16` 个；**S0/S1 混合**：`1` 个（`europepmc`）；**S1（官方预印本/智库/行业协会）**：`4` 个；**S2（行业专业媒体动态，仅作产业资讯、不作政策或学术权威证据）**：`3` 个；**S3（非权威中文网络/百科/内容农场）**：**`0` 个**。
-> - `ok=1` 表示成功访问、解析候选 `>0` 且完成幂等入库（`success_with_new_items` 或 `success_zero_new`）。
-> - `irena_publications` 与 `ember_insights` 的第 3 通道为 Google News 公开 RSS **索引跳转层**（仅在前两直连通道遇 WAF `403`/超时时触发），严格校验 `<source url>` 主机名归属原官方域名，且入库时保留既有官方直链不被覆盖。
-> - 核验边界：核验层级为**源头机构信源分级 + 自动日期/相关性/噪声规则 + 少量 URL 抽检**，并非对 `553` 条历史记录逐篇人工核对正文。
-> - `10.1787` 为 OECD 前缀（非 IEA 直连 API）；按需求不接入付费或需授权令牌的源（如 IEA Releases API、CNKI、BloombergNEF 等），当前 `24` 个数据源全部免费运行。
+地域分布：`CN 136` · `EU 77` · `US 61` · `AU 54` · `IN 18` · `UK 14` · `INTL 311`｜信号分级：`P0 重磅 87` · `P1 重点 144` · `P2 常规 440`｜顶刊论文：`64` 篇｜已标核心实体：`213` 条
 
-## 一、科研进展（163 条，6 个来源全部正常）
+> **信源分级与核验说明**：
+> - **S0（一手权威：国家部委/海外政府监管机构/交易所公告/顶刊与DOI库）**：`22` 个；**S0/S1 混合**：`1` 个（`europepmc`）；**S1（预印本/智库/行业协会）**：`6` 个；**S2（专业垂直行业媒体）**：`5` 个；**S3（非权威营销号/内容农场）**：**`0` 个**。
+> - 严守**零付费原则**：全部 34 个采集源、免费中英术语翻译（仅翻译当日新增英文条目）与可选飞书/钉钉/企业微信/Telegram Webhook 简报推送均 100% 免费，不引入任何付费 API 或付费大模型。
+> - `irena_publications`、`ember_insights`、`nature_energy`、`arxiv_rss` 均内置多通道容灾回退；全管道支持按主机并发限流 + 瞬态故障自动重试 1 次 + 源级故障隔离。
 
-| source_id | 机构 / 名称 | 主备通道与方式 | 等级 | 云端实测（`#51252562877`）与说明 |
+## 一、科研进展（179 条，7 个来源）
+
+| source_id | 机构 / 名称 | 主备通道与方式 | 等级 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `crossref` | Crossref · 科研论文 (`api.crossref.org/works`) | API (`timeout=24s`, `retries=2`) | S0 | `OK`（`37012ms`, `cand=64`）；禁用 `created` 冒充发布日 |
-| `openalex` | OpenAlex · 科研论文 (`api.openalex.org/works`) | API（支持可选 `OPENALEX_API_KEY`） | S0 | `OK`（`1943ms`, `cand=35`）；已过滤勘误 |
-| `europepmc` | Europe PMC · 论文与预印本 | API | S0/S1 | `OK`（`2882ms`, `cand=30`）；预印本自动标 `is_preprint=1` |
-| `joule_rss` | Joule · 期刊 RSS (`cell.com/joule/current.rss`) | RSS/RDF | S0 | `OK`（`453ms`, `cand=23`） |
-| `nature_energy` | Nature Energy · 期刊 (`ISSN 2058-7546`) | OpenAlex ISSN（主）→ Crossref ISSN → 官方 RDF/RSS (`nature.com/nenergy.rss`) | S0 | `OK`（`489ms`, `cand=25`）；修复 `solid-state lithium battery` / `lithium battery` / `solid electrolyte` 相关性规则 |
-| `arxiv_rss` | arXiv · 材料与电化学预印本 | `rss.arxiv.org`（`cond-mat.mtrl-sci` + `physics.chem-ph`）→ OpenAlex arXiv ISSN `2331-8422`（空发刊窗口/异常兜底） | S1 | `OK`（`1683ms`, `cand=15`, `+2`）；剔除 `quantum battery`/超导/量化计算无关文献 |
+| `top_storage_journals` | 储能顶刊 · EES / AEM / ESM / ACS Energy Lett. | Crossref ISSN 精准拉取 | S0 | 新增：直采 4 大储能/电化学旗舰顶刊，自动标注 `顶刊` 信号 |
+| `nature_energy` | Nature Energy (`ISSN 2058-7546`) | OpenAlex ISSN → Crossref ISSN → 官方 RDF/RSS | S0 | 自动回退，全固态锂电严格核验 |
+| `joule_rss` | Joule (`cell.com/joule/current.rss`) | RSS/RDF | S0 | Cell Press 能源顶刊 |
+| `crossref` | Crossref · 科研论文 (`api.crossref.org/works`) | API | S0 | 禁用 `created` 冒充发表日，已拦截垃圾期刊 |
+| `openalex` | OpenAlex · 科研论文 (`api.openalex.org/works`) | API（可选免费 `OPENALEX_API_KEY`） | S0 | 过滤勘误；共享 IP 限流时源级隔离不阻塞其他源 |
+| `europepmc` | Europe PMC · 论文与预印本 | API | S0/S1 | 预印本自动标 `is_preprint=1` |
+| `arxiv_rss` | arXiv · 材料与电化学预印本 | `rss.arxiv.org` → OpenAlex ISSN 兜底 | S1 | 剔除 `quantum battery` 等无关文献 |
 
-## 二、市场报告（22 条，5 个来源全部正常）
+## 二、政策文件（97 条，10 个来源）
 
-| source_id | 机构 / 名称 | 主备通道与方式 | 等级 | 云端实测（`#51252562877`）与说明 |
+| source_id | 机构 / 名称 | 方式 | 等级 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `osti_reports` | DOE OSTI · 国家实验室技术报告 | API | S0 | `OK`（`405ms`, `cand=30`）；提供 PDF (`purl`) 与 DOI |
-| `ember_insights` | Ember · 全球电力与储能报告 | 官方 WP REST API (`wp-json/wp/v2/insight_page`，主) → 限额 HTML 列表（最多 3 详情页）→ Google News RSS 索引（限 `ember-energy.org`） | S1 | `OK`（`460ms`, `cand=31`；上轮自动入库 `+6` 篇 2026 报告，含日精度与摘要） |
-| `irena_publications` | IRENA · 国际可再生能源署报告 | 官方 Publications RSS (`iapi/rssfeed/Publications`，主) → HTML 卡片解析 → Google News RSS 索引（限 `irena.org`） | S0 | `OK`（`1279ms`, `cand=12`）；云端遇 `irena.org` Azure WAF `403` 时自动走索引兜底，同月报告去重并保留官方直链与升级日精度 |
-| `oecd_iea_reports` | OECD · 官方能源报告(DOI API `10.1787`) | API (`timeout=24s`, `retries=2`) | S0 | `OK`（`12744ms`, `cand=24`）；`10.1787` 归属 OECD，不冒充 IEA 旗舰报告 |
-| `eia_today_rss` | U.S. EIA · 官方能源简报 RSS (`todayinenergy.xml`) | RSS | S0 | `OK`（`169ms`, `cand=21`）；排除纯天然气储气简报，仅收电力/电池储能 |
+| `gov_cn_json` | 中国政府网 · 政策库 (`ZUIXINZHENGCE.json`) | JSON API | S0 | 拦截非能源噪声，抽取发文字号 |
+| `ndrc_policies` | 国家发改委 · 通知/规划/公告/解读 | HTML+Meta | S0 | 跨栏目/跨部委同文去重与关联解读折叠 |
+| `nea_policies` | 国家能源局 · 政策通知(官方 JSON+首页) | 3 路新华 CMS JSON + 首页 | S0 | 升级：直采通知/公告/解读 JSON，补齐《电力并网运行管理规定》《“十五五”新型储能实施方案》等 |
+| `miit_policies` | 工信部 · 政策文件与解读 (`search-front-server`) | JSON 检索 API (`sort=date`) | S0 | 升级：覆盖新型储能/锂离子电池/固态电池，按最新日期排序 |
+| `samr_standards` | 国家标准委 · 储能与固态国标 (`openstd.samr.gov.cn`) | HTML 列表 | S0 | 抽取标准号与未来实施日期 |
+| `cnesa_policies` | CNESA · 国内外储能政策动态 (`column_id=3`) | HTML 列表 | S1 | 新增：补齐各省细则与海外监管动态 |
+| `federal_register` | 美国联邦公报 · DOE/FERC/财政/商务 | JSON API（3 路精准检索） | S0 | 升级：覆盖 Section 232 国家安全调查、IRA 45X/48E/45Y 税收抵免与 FERC 规则，抽取截止/生效日期 |
+| `eu_energy_rss` | 欧盟委员会能源总司 · RSS | RSS | S0 | 自动识别 `call for feedback` 征求意见稿 |
+| `uk_gov_energy` | 英国能源部/Ofgem · GOV.UK Search API | JSON API | S0 | 新增：覆盖英国 LDES（长时电力储能）收益上下限机制与大储政策 |
+| `au_arena_rss` | 澳大利亚 ARENA · 官方公告 RSS | RSS | S0 | 新增：覆盖澳洲构网型大储与可再生能源署政策资助 |
 
-## 三、政策文件（48 条，7 个来源全部正常）
+## 三、市场报告（24 条，5 个来源）
 
-| source_id | 机构 / 名称 | 方式 | 等级 | 云端实测（`#51252562877`）与说明 |
+| source_id | 机构 / 名称 | 主备通道与方式 | 等级 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `gov_cn_json` | 中国政府网 · 政策库 (`ZUIXINZHENGCE.json`) | JSON API | S0 | `OK`（`714ms`, `cand=1121`）；已拦截非能源噪声 |
-| `ndrc_policies` | 国家发改委 · 通知/规划/公告/解读 | HTML+Meta（已有日精度时跳过详情页请求） | S0 | `OK`（`1736ms`, `cand=195`）；剥离文号后缀 + ±20 天跨栏目/跨部委去重 |
-| `nea_policies` | 国家能源局 · 政策通知 | HTML+Meta（已有日精度时跳过详情页请求） | S0 | `OK`（`1317ms`, `cand=134`）；链接规范化为 `https://` |
-| `miit_policies` | 工信部 · 政策文件与解读 (`search-front-server`) | JSON API | S0 | `OK`（`5371ms`, `cand=22`）；覆盖《新型储能制造业高质量发展行动方案》及官方解读 |
-| `samr_standards` | 国家标准委 · 储能与固态国标 (`openstd.samr.gov.cn`) | HTML 列表 | S0 | `OK`（`31873ms`, `cand=12`）；保留未来实施日 |
-| `eu_energy_rss` | 欧盟委员会能源总司 · RSS | RSS | S0 | `OK`（`488ms`, `cand=30`）；自动识别 `call for feedback` 征求意见稿 |
-| `federal_register` | 美国联邦公报 · DOE/FERC | API | S0 | `OK`（`435ms`, `cand=30`）；过滤例行 `Combined Notice of Filings` |
+| `irena_publications` | IRENA · 国际可再生能源署报告 | Publications RSS → HTML → Google News 索引兜底 | S0 | 同月去重并升级日精度 |
+| `osti_reports` | DOE OSTI · 美国国家实验室技术报告 | API | S0 | LBNL/NREL/PNNL/ANL/Sandia，附 PDF (`purl`) 与 DOI；单栋建筑微网降权 |
+| `ember_insights` | Ember · 全球电力与储能报告 | 官方 WP REST API → HTML → Google News 索引 | S1 | 含日精度日期与摘要 |
+| `oecd_iea_reports` | OECD · 官方能源报告 (`10.1787`) | Crossref Prefix API | S0 | 不使用付费 IEA API |
+| `eia_today_rss` | U.S. EIA · Today in Energy RSS | RSS | S0 | 排除纯天然气储气简报，仅收电力/电池储能 |
 
-## 四、产业动态（320 条，6 个来源全部正常）
+## 四、产业动态（371 条，12 个来源）
 
-| source_id | 机构 / 名称 | 方式 | 等级 | 云端实测（`#51252562877`）与说明 |
+| source_id | 机构 / 名称 | 方式 | 等级 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `cnesa_projects` | CNESA · 储能项目动态 (`column_id=69`) | HTML | S1 | `OK`（`3082ms`, `cand=6`）；抽取阶段、容量与日精度日期 |
-| `cnesa_companies` | CNESA · 储能企业动态 (`column_id=4`) | HTML | S1 | `OK`（`2773ms`, `cand=6`） |
-| `nea_industry` | 国家能源局 · 产业与装机公告 | HTML+Meta | S0 | `OK`（`1115ms`, `cand=134`）；与政策通知精准分流 |
-| `energy_storage_news` | Energy-Storage.news · RSS | RSS | S2 | `OK`（`242ms`, `cand=45`）；日常限流最新 45 条 |
-| `pv_magazine_rss` | PV Magazine · 储能动态 RSS | RSS | S2 | `OK`（`221ms`, `cand=10`） |
-| `utility_dive_rss` | Utility Dive · 电网储能 RSS | RSS | S2 | `OK`（`82ms`, `cand=10`） |
+| `cninfo_disclosures` | 巨潮资讯网 · A 股储能龙头公告 | 交易所官方 JSON POST API | S0 | 新增：覆盖宁德时代、阳光电源、比亚迪、亿纬锂能、海博思创、国轩高科、阿特斯、国电南瑞、派能科技重大公告（过滤例行治理公告），直链正式 PDF |
+| `sec_edgar_filings` | SEC EDGAR · 美股储能龙头披露 | SEC 官方 JSON API | S0 | 新增：覆盖 Fluence (FLNC)、Eos (EOSE)、QuantumScape (QS)、Solid Power (SLDP) 的 8-K/10-K/10-Q 官方披露 |
+| `nea_industry` | 国家能源局 · 产业与装机公告 | 官方 JSON + 首页 | S0 | 精准分流月度新能源/储能建档立卡与统计数据 |
+| `cnesa_projects` | CNESA · 储能项目动态 (`column_id=69`) | HTML 列表 | S1 | 抽取阶段、容量与中标单价 |
+| `cnesa_companies` | CNESA · 储能企业动态 (`column_id=4`) | HTML 列表 | S1 | 过滤公关喜报/瞪羚企业软文 |
+| `cnesa_market` | CNESA · 国内外市场动态 (`column_id=2`) | HTML 列表 | S1 | 新增：全球储能市场补贴、电价与并网变化 |
+| `cnesa_insights` | CNESA · 产业观察与月度装机 (`column_id=58`) | HTML 列表 | S1 | 新增：月度中国装机数据与储能电站安全事故警示 |
+| `energy_storage_news` | Energy-Storage.news · RSS | RSS | S2 | 自动识别目标地区（US/EU/UK/AU/IN）并拦截年度回顾/播客软文 |
+| `pv_magazine_rss` | PV Magazine · 储能动态 RSS | RSS | S2 | 清理 WordPress 尾部模板并抽取核心实体 |
+| `utility_dive_rss` | Utility Dive · 电网储能 RSS | RSS | S2 | 美国电力市场与 ISO/RTO 电网储能动态 |
+| `canary_media_rss` | Canary Media · 美国电网与储能 RSS | RSS | S2 | 新增：美国能源政策与虚拟电厂/大储深度报道 |
+| `reneweconomy_rss` | RenewEconomy · 澳洲大型储能 RSS | RSS | S2 | 新增：澳洲 NEM/AEMO 构网型大储与电池收益追踪 |
 
-## 五、变更与自动化调度
+## 五、自动化调度、RSS 与免费推送
 
-- 每日 `00:00 UTC`（**北京时间 `08:00`**）由 `.github/workflows/daily.yml` 自动执行增量采集、WAL checkpoint、回写 `data/radar.sqlite3`（`[skip ci]`）并导出部署 GitHub Pages。
-- 如个别外部站点未来发生临时宕机、限流或结构变更， pipeline 自动按源隔离并保留历史记录，不阻塞其余来源与页面发布。
+- **错峰双次自动更新**：`.github/workflows/daily.yml` 每日 `23:37 UTC`（**北京时间 `07:37` 早报**）与 `11:37 UTC`（**北京时间 `19:37` 晚报**）自动执行并发采集 → **仅当日新增英文条目免费术语翻译** → 可选 Webhook/Telegram 推送 → WAL checkpoint → 静态站点与 RSS 导出部署。
+- **标准 RSS 2.0 订阅**：静态导出自动生成 `feed.xml`（动态服务同步提供 `/feed.xml`），任意免费 RSS 阅读器可直接订阅。
+- **可选免费群推送**：在 GitHub Repository Secrets 配置 `RADAR_WEBHOOK_URL`（自动识别飞书 / 钉钉 / 企业微信 / 通用 Webhook）或 `RADAR_TG_BOT_TOKEN` + `RADAR_TG_CHAT_ID` 即可启用每日高管简报推送；未配置时自动静默跳过。

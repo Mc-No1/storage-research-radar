@@ -21,6 +21,9 @@ export const state = {
   kind: '',
   category: '',
   region: '',
+  importance: '', // '' | 'P0,P1' | 'P0'
+  eventType: '',
+  journalTier: '',
   sort: 'published',
   q: '',
   offset: 0,
@@ -47,6 +50,7 @@ export const state = {
   dailyLoading: false,
   liExpanded: true,
   expandedId: null,
+  expandedClusters: {},
   mobileFilterOpen: false,
 };
 
@@ -152,6 +156,109 @@ export function getMaxFetchedAt(items) {
   return maxTs;
 }
 
+function daysApart(d1, d2) {
+  if (!d1 || !d2) return 0;
+  const t1 = Date.parse(String(d1).slice(0, 10));
+  const t2 = Date.parse(String(d2).slice(0, 10));
+  if (Number.isNaN(t1) || Number.isNaN(t2)) return 999;
+  return Math.abs(t1 - t2) / 86_400_000;
+}
+
+function quotedDocs(title) {
+  const out = [];
+  const re = /《([^》]{4,40})》/g;
+  let m;
+  while ((m = re.exec(String(title || ''))) !== null) out.push(m[1]);
+  return out;
+}
+
+function titleTokenSet(title) {
+  const s = String(title || '')
+    .toLowerCase()
+    .replace(/^(?:关于印发|关于|解读|图解|一图读懂|权威解读|政策解读|国家能源局|国家发展改革委|工信部|工业和信息化部|财政部)[:：\s]*/u, '')
+    .replace(/[\s《》【】\[\]()（）"'`.,;:!?，。、：；！？\-–—_/]+/g, ' ');
+  const stop = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'new', 'energy', 'storage', 'battery', 'sec', 'form', 'files', '2025', '2026']);
+  const tokens = new Set();
+  for (const w of s.match(/[a-z0-9]{3,}/g) || []) {
+    if (!stop.has(w)) tokens.add(w);
+  }
+  const zhChunks = s.match(/[\u4e00-\u9fff]{4,}/g) || [];
+  for (const chunk of zhChunks) {
+    for (let i = 0; i <= chunk.length - 4; i += 2) {
+      tokens.add(chunk.slice(i, i + 4));
+    }
+  }
+  return tokens;
+}
+
+function jaccardSim(a, b) {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const x of a) if (b.has(x)) inter += 1;
+  return inter / (a.size + b.size - inter);
+}
+
+/** Lightweight client-side clustering mirroring radar/intelligence.py::cluster_items for static mode. */
+export function clusterStaticItems(items) {
+  if (!Array.isArray(items) || items.length < 2) return items || [];
+  const tierRank = { S0: 3, S1: 2, S2: 1 };
+  const ranked = items.map(it => ({ ...it, related_items: Array.isArray(it.related_items) ? [...it.related_items] : [] }));
+  ranked.sort((a, b) => (
+    (tierRank[b.credibility_tier] || 0) - (tierRank[a.credibility_tier] || 0)
+    || (a.policy_status === 'interpretation' ? 0 : 1) - (b.policy_status === 'interpretation' ? 0 : 1)
+    || (Number(b.importance_score) || 0) - (Number(a.importance_score) || 0)
+    || String(b.summary_zh || b.summary || '').length - String(a.summary_zh || a.summary || '').length
+  ));
+  const kept = [];
+  const sigs = [];
+  const quotesByIdx = [];
+  for (const it of ranked) {
+    const docNo = String(it.doc_number || '').trim().toLowerCase();
+    const quotes = quotedDocs(it.title);
+    const toks = titleTokenSet(it.title);
+    let matchedIdx = -1;
+    for (let i = 0; i < kept.length; i++) {
+      const k = kept[i];
+      if (docNo && docNo.length >= 6 && docNo === String(k.doc_number || '').trim().toLowerCase()) {
+        matchedIdx = i;
+        break;
+      }
+      if (quotes.length && quotesByIdx[i].length && daysApart(it.published_at, k.published_at) <= 21) {
+        if (quotes.some(q => quotesByIdx[i].includes(q))) {
+          matchedIdx = i;
+          break;
+        }
+      }
+      if (it.kind === k.kind && daysApart(it.published_at, k.published_at) <= 5) {
+        if (toks.size >= 3 && sigs[i].size >= 3 && jaccardSim(toks, sigs[i]) >= 0.45) {
+          // Never fold distinct SEC filings or distinct monthly bulletins
+          const sub = String(it.sub_kind || '');
+          if (!sub.startsWith('sec-') && sub !== 'exchange-disclosure') {
+            matchedIdx = i;
+            break;
+          }
+        }
+      }
+    }
+    if (matchedIdx >= 0) {
+      kept[matchedIdx].related_items.push({
+        id: it.id,
+        title: it.title,
+        url: it.url,
+        source: it.source,
+        published_at: it.published_at,
+        kind: it.kind,
+        policy_status: it.policy_status,
+      });
+    } else {
+      kept.push(it);
+      sigs.push(toks);
+      quotesByIdx.push(quotes);
+    }
+  }
+  return kept;
+}
+
 export async function loadStaticStore(force = false) {
   if (!force && staticStore) return staticStore;
   if (!force && staticStorePromise) return staticStorePromise;
@@ -192,6 +299,11 @@ export function queryStaticItems(store, search) {
   const kind = (params.get('kind') || '').trim();
   const tech = (params.get('tech') || params.get('category') || '').trim();
   const region = (params.get('region') || '').trim();
+  const importance = (params.get('importance') || '').trim();
+  const impSet = importance ? new Set(importance.split(',').map(x => x.trim().toUpperCase()).filter(Boolean)) : null;
+  const eventType = (params.get('event_type') || '').trim();
+  const journalTier = (params.get('journal_tier') || '').trim();
+  const entity = (params.get('entity') || '').trim();
   const pstatus = (params.get('policy_status') || '').trim();
   const pstage = (params.get('project_stage') || '').trim();
   const dfrom = (params.get('date_from') || '').trim();
@@ -213,18 +325,28 @@ export function queryStaticItems(store, search) {
     if (tech && !(Array.isArray(it.tech_tags) ? it.tech_tags.includes(tech) : it.primary_category === tech)) return false;
     if (kind && it.kind !== kind) return false;
     if (region && it.region !== region) return false;
+    if (impSet && !impSet.has(String(it.importance_level || 'P2').toUpperCase())) return false;
+    if (eventType && it.event_type !== eventType) return false;
+    if (journalTier && it.journal_tier !== journalTier) return false;
+    if (entity && !(Array.isArray(it.entities) && it.entities.includes(entity))) return false;
     if (pstatus && it.policy_status !== pstatus) return false;
     if (pstage && it.project_stage !== pstage) return false;
     if (/^\d{4}-\d{2}-\d{2}$/.test(dfrom) && (it.published_at || '') < dfrom) return false;
     if (/^\d{4}-\d{2}-\d{2}$/.test(dto) && (it.published_at || '') > dto) return false;
     if (/^\d{4}-\d{2}-\d{2}$/.test(fetchedDate) && shanghaiDateKey(it.fetched_at) !== fetchedDate) return false;
     if (q) {
-      const hay = [it.title, it.summary, it.summary_zh, it.source, it.doc_number, it.doi].map(x => String(x || '').toLowerCase());
+      const ents = Array.isArray(it.entities) ? it.entities.join(' ') : '';
+      const hay = [it.title, it.summary, it.summary_zh, it.source, it.doc_number, it.doi, ents, it.price_info].map(x => String(x || '').toLowerCase());
       if (!hay.some(x => x.includes(q))) return false;
     }
     return true;
   });
   filtered.sort((a, b) => {
+    if (sortMode === 'importance') {
+      return (Number(b.importance_score) || 0) - (Number(a.importance_score) || 0)
+        || String(b.published_at || '').localeCompare(String(a.published_at || ''))
+        || String(b.fetched_at || '').localeCompare(String(a.fetched_at || ''));
+    }
     if (sortMode === 'fetched') {
       return String(b.fetched_at || '').localeCompare(String(a.fetched_at || ''))
         || String(b.published_at || '').localeCompare(String(a.published_at || ''));
@@ -265,9 +387,16 @@ function buildStaticDailyPayload(store, qs) {
   const payload = { ...base };
   if (incItems) {
     payload.selected_date = selectedDate;
-    payload.items = selectedDate
+    const rawDayItems = selectedDate
       ? (store.items || []).filter(it => shanghaiDateKey(it.fetched_at) === selectedDate)
       : [];
+    const clustered = clusterStaticItems(rawDayItems);
+    payload.items = clustered;
+    payload.top_signals = clustered
+      .filter(it => it.importance_level === 'P0' || it.importance_level === 'P1')
+      .sort((a, b) => (Number(b.importance_score) || 0) - (Number(a.importance_score) || 0)
+        || String(b.published_at || '').localeCompare(String(a.published_at || '')))
+      .slice(0, 5);
   }
   return payload;
 }

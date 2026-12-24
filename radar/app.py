@@ -14,9 +14,11 @@ from typing import Any
 
 from radar import VERSION, config
 from radar.digest import build_daily_digest
+from radar.exporter import build_rss_feed_xml
+from radar.notifier import build_executive_brief
 from radar.pipeline import REFRESH_LOCK, get_all_connectors, run_refresh
 from radar.scheduler import scheduler_loop
-from radar.storage import backup_db, build_categories_payload, get_status, query_items, setup
+from radar.storage import backup_db, build_categories_payload, export_all_items, get_status, query_items, setup
 
 LOG = logging.getLogger("storage_radar.app")
 WEB_DIR = config.ROOT / "web"
@@ -85,6 +87,19 @@ class RadarHandler(BaseHTTPRequestHandler):
                 days_val = int((qs.get("days") or ["30"])[0])
                 inc_items = (qs.get("include_items") or ["1"])[0] != "0"
                 return self._send_json(200, build_daily_digest(days_limit=days_val, date=date_val, include_items=inc_items))
+            if parsed.path == "/api/brief":
+                date_val = (qs.get("date") or [""])[0].strip() or None
+                return self._send_json(200, build_executive_brief(date=date_val))
+            if parsed.path == "/feed.xml":
+                xml_bytes = build_rss_feed_xml(export_all_items()).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/rss+xml; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self._security_headers()
+                self.send_header("Content-Length", str(len(xml_bytes)))
+                self.end_headers()
+                self.wfile.write(xml_bytes)
+                return
             if parsed.path == "/api/categories":
                 return self._send_json(200, _build_categories_payload())
             if parsed.path == "/api/status":
