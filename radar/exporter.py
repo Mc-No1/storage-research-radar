@@ -1,6 +1,7 @@
 """Static snapshot exporter for GitHub Pages and serverless hosting."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -57,10 +58,15 @@ def export_static_site(
         shutil.rmtree(dest)
     data_dir.mkdir(parents=True, exist_ok=True)
 
+    asset_versions: dict[str, str] = {}
     for name in STATIC_ASSETS:
-        shutil.copy2(src_web / name, dest / name)
+        src_file = src_web / name
+        shutil.copy2(src_file, dest / name)
+        asset_versions[name] = hashlib.sha256(src_file.read_bytes()).hexdigest()[:8]
 
     html = (src_web / "index.html").read_text(encoding="utf-8")
+    for name, ver in asset_versions.items():
+        html = html.replace(f'"./{name}"', f'"./{name}?v={ver}"')
     marker = '<meta name="theme-color" content="#f8f8f6">'
     if STATIC_META_TAG not in html:
         if marker in html:
