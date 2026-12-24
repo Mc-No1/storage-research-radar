@@ -19,6 +19,17 @@
       </a>
 
       <div class="nav-section">
+        <div class="nav-section-title">浏览视图</div>
+        <button type="button" class="nav-button active" id="sidebar-daily-btn">
+          <span class="nav-left">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M12 14v4M10 16h4"/></svg>
+            <span>每日新增</span>
+          </span>
+          <span class="nav-count">—</span>
+        </button>
+      </div>
+
+      <div class="nav-section">
         <div class="nav-section-title">内容板块</div>
         <nav id="kind-nav" class="nav-list" aria-label="内容板块"></nav>
       </div>
@@ -104,27 +115,49 @@
         <section class="scope-header" aria-label="当前筛选范围">
           <div class="scope-top">
             <div class="scope-title">
-              <h1 id="page-title">全部资讯</h1>
+              <h1 id="page-title">每日新增</h1>
               <span id="results-count" class="scope-meta" role="status" aria-atomic="true">—</span>
             </div>
-            <div id="active-filters" class="active-filters" aria-label="当前筛选条件"></div>
+            <div class="view-switch" id="view-switch" role="group" aria-label="视图切换">
+              <button type="button" id="view-daily-btn" class="view-tab active" aria-pressed="true">
+                <span>每日新增</span>
+                <span id="view-daily-badge" class="view-badge">—</span>
+              </button>
+              <button type="button" id="view-all-btn" class="view-tab" aria-pressed="false">
+                <span>全部情报</span>
+                <span id="view-all-badge" class="view-badge muted">—</span>
+              </button>
+            </div>
           </div>
-
-          <div class="share-strip" id="share-strip" aria-label="四大板块分布与快捷切换"></div>
-          <div class="share-track" id="share-track" aria-hidden="true"></div>
+          <div id="active-filters" class="active-filters" aria-label="当前筛选条件"></div>
         </section>
 
-        <div class="ledger-head" aria-hidden="true">
-          <span>发布日期</span>
-          <span>标题、来源与核验信息</span>
-          <span>操作</span>
-        </div>
+        <div id="daily-teaser" class="daily-teaser" hidden></div>
 
-        <div id="cards" class="ledger" aria-live="polite">
-          <div class="empty">正在读取最新情报…</div>
-        </div>
+        <section id="daily-view" aria-label="每日新增情报">
+          <div id="daily-date-strip" class="date-strip" aria-label="选择收录日期"></div>
+          <div id="daily-brief" class="daily-brief" hidden></div>
+          <div id="daily-content" class="daily-content" aria-live="polite">
+            <div class="empty">正在汇总每日新增情报…</div>
+          </div>
+        </section>
 
-        <button type="button" id="more-btn" class="more-btn" hidden>加载更多</button>
+        <section id="all-view" aria-label="全部情报列表" hidden>
+          <div class="share-strip" id="share-strip" aria-label="四大板块分布与快捷切换"></div>
+          <div class="share-track" id="share-track" aria-hidden="true"></div>
+
+          <div class="ledger-head" aria-hidden="true">
+            <span>发布日期</span>
+            <span>标题、来源与核验信息</span>
+            <span>操作</span>
+          </div>
+
+          <div id="cards" class="ledger" aria-live="polite">
+            <div class="empty">正在读取最新情报…</div>
+          </div>
+
+          <button type="button" id="more-btn" class="more-btn" hidden>加载更多</button>
+        </section>
 
         <footer class="footer">
           <span>储能研究雷达 · 共 <strong id="total-count">—</strong> 条去重情报，<strong id="verified-date-count">—</strong> 条日期已核验</span>
@@ -175,6 +208,6 @@
     <div id="refresh-dialog-body" class="refresh-body"></div>
   </dialog>
 
-  <script src="./app.js"></script>
+  <script type="module" src="./js/main.js"></script>
 </body>
 </html>

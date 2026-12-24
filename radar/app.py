@@ -4,6 +4,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import re
 import threading
 import time
 import urllib.parse
@@ -12,12 +13,14 @@ from pathlib import Path
 from typing import Any
 
 from radar import VERSION, config
+from radar.digest import build_daily_digest
 from radar.pipeline import REFRESH_LOCK, get_all_connectors, run_refresh
 from radar.scheduler import scheduler_loop
 from radar.storage import backup_db, build_categories_payload, get_status, query_items, setup
 
 LOG = logging.getLogger("storage_radar.app")
 WEB_DIR = config.ROOT / "web"
+_JS_MODULE_RE = re.compile(r"^/js/([a-z0-9_-]+\.js)$")
 _LAST_ADMIN_CALL: dict[str, float] = {}
 
 
@@ -77,6 +80,11 @@ class RadarHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"ok": True, "version": VERSION, "refresh_running": REFRESH_LOCK.locked()})
             if parsed.path == "/api/items":
                 return self._send_json(200, query_items(qs))
+            if parsed.path == "/api/daily":
+                date_val = (qs.get("date") or [""])[0].strip() or None
+                days_val = int((qs.get("days") or ["30"])[0])
+                inc_items = (qs.get("include_items") or ["1"])[0] != "0"
+                return self._send_json(200, build_daily_digest(days_limit=days_val, date=date_val, include_items=inc_items))
             if parsed.path == "/api/categories":
                 return self._send_json(200, _build_categories_payload())
             if parsed.path == "/api/status":
@@ -98,11 +106,25 @@ class RadarHandler(BaseHTTPRequestHandler):
                 ]
                 return self._send_json(200, {"registry": registry, "runs": st["sources"]})
 
+            js_match = _JS_MODULE_RE.match(parsed.path)
+            if js_match:
+                fpath = (WEB_DIR / "js" / js_match.group(1)).resolve()
+                js_root = (WEB_DIR / "js").resolve()
+                if not fpath.is_relative_to(js_root) or not fpath.is_file():
+                    return self._send_json(404, {"error": "not_found"})
+                data = fpath.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript; charset=utf-8")
+                self._security_headers()
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
             static_map = {
                 "/": ("index.html", "text/html; charset=utf-8"),
                 "/index.html": ("index.html", "text/html; charset=utf-8"),
                 "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
-                "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                 "/style.css": ("style.css", "text/css; charset=utf-8"),
             }
             if parsed.path not in static_map:
