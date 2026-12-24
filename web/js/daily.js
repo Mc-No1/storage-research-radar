@@ -19,6 +19,7 @@ import {
   switchToAllArchive,
 } from './render.js';
 import {
+  cleanSummary,
   copyTextToClipboard,
   el,
   escapeText,
@@ -65,7 +66,7 @@ function getFilteredDailyItems(items) {
   return filtered;
 }
 
-function buildMarkdownBrief(dayMeta, items) {
+export function buildMarkdownBrief(dayMeta, items) {
   const todayKey = state.dailyData?.today_date || '';
   const rel = dayMeta ? relativeDayLabel(dayMeta.date, todayKey) : { label: '', weekday: '' };
   const heading = dayMeta
@@ -90,7 +91,18 @@ function buildMarkdownBrief(dayMeta, items) {
     for (const it of group.slice(0, 30)) {
       const dt = formatDate(it.published_at, it.published_precision, it.date_quality);
       const src = it.source || it.publisher || '';
-      lines.push(`- ${it.title}（${src}${dt && dt !== '日期未核实' ? ` · ${dt}` : ''}）`);
+      const rawTags = Array.isArray(it.tech_tags) && it.tech_tags.length
+        ? it.tech_tags
+        : [it.primary_category || it.category];
+      const tagLabels = [...new Set(rawTags.filter(Boolean).map(t => categoryShort(t)))];
+      if (it.solid_state_status === 'unverified') tagLabels.push('全固态未确认');
+      const tagText = tagLabels.length ? ` [${tagLabels.join(' / ')}]` : '';
+      const meta = `${src}${dt && dt !== '日期未核实' ? ` · ${dt}` : ''}`;
+      lines.push(`- ${it.title}${tagText}${meta ? `（${meta}）` : ''}`);
+      const briefSum = cleanSummary(String(it.summary || '').replace(/\s+/g, ' '), 140);
+      if (briefSum && briefSum !== String(it.title || '').trim()) {
+        lines.push(`  摘要：${briefSum}`);
+      }
       if (it.url) lines.push(`  ${it.url}`);
     }
     if (group.length > 30) lines.push(`- …其余 ${group.length - 30} 条请见页面`);
