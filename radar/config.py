@@ -90,3 +90,35 @@ PROJECT_STAGE_LABELS = {
     "commissioned": "并网/投运",
     "unknown": "阶段未注明",
 }
+
+REGIONS = [
+    {"id": "CN", "name": "中国"},
+    {"id": "US", "name": "美国"},
+    {"id": "EU", "name": "欧洲"},
+    {"id": "UK", "name": "英国"},
+    {"id": "AU", "name": "澳洲"},
+    {"id": "IN", "name": "印度"},
+    {"id": "INTL", "name": "国际"},
+]
+REGION_LABELS = {r["id"]: r["name"] for r in REGIONS}
+
+EVENT_TYPE_LABELS = {
+    "consultation": "征求意见",
+    "standard": "技术标准",
+    "policy_rule": "政策法规",
+    "safety_incident": "安全警示",
+    "bidding_price": "招中标/报价",
+    "order_contract": "大单/签约",
+    "capital_earnings": "资本/财报/扩产",
+    "project_milestone": "项目进展",
+    "tech_breakthrough": "顶刊/技术突破",
+    "market_report": "权威报告",
+    "industry_update": "行业动态",
+}
+
+IMPORTANCE_LABELS = {
+    "P0": "核心重磅",
+    "P1": "重要动态",
+    "P2": "常规追踪",
+}
+

@@ -27,7 +27,7 @@ export function updateRefreshDialogMeta() {
   if (s.static_mode && s.exported_at && s.exported_at !== s.last_success_at) {
     parts.push(`快照发布 ${formatShortTime(s.exported_at)}`);
   }
-  parts.push(`每日 ${s.schedule_time || '08:00'} 自动`);
+  parts.push(s.static_mode ? '每日 07:37 / 19:37 自动' : `每日 ${s.schedule_time || '07:37'} 自动`);
   meta.textContent = parts.join(' · ');
 }
 

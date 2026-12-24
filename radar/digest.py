@@ -75,7 +75,7 @@ def build_daily_digest(
 
     with connect(db_path) as cn:
         rows = cn.execute(
-            "SELECT id, fetched_at, kind, primary_category, date_quality, published_at "
+            "SELECT id, fetched_at, kind, primary_category, date_quality, published_at, importance_level, importance_score "
             "FROM items ORDER BY fetched_at DESC"
         ).fetchall()
         tag_rows = cn.execute("SELECT item_id, tag FROM item_tech_tags").fetchall()
@@ -90,6 +90,8 @@ def build_daily_digest(
 
         by_day_total: Counter[str] = Counter()
         by_day_verified: Counter[str] = Counter()
+        by_day_p0: Counter[str] = Counter()
+        by_day_p1: Counter[str] = Counter()
         by_day_kind: dict[str, Counter[str]] = defaultdict(Counter)
         by_day_tech: dict[str, Counter[str]] = defaultdict(Counter)
         by_day_latest: dict[str, str] = {}
@@ -101,6 +103,11 @@ def build_daily_digest(
             by_day_total[day_key] += 1
             if r["date_quality"] == "verified":
                 by_day_verified[day_key] += 1
+            lvl = r["importance_level"] or "P2"
+            if lvl == "P0":
+                by_day_p0[day_key] += 1
+            elif lvl == "P1":
+                by_day_p1[day_key] += 1
             by_day_kind[day_key][r["kind"]] += 1
             for tg in tags_by_item.get(r["id"]) or [r["primary_category"] or "general"]:
                 by_day_tech[day_key][tg] += 1
@@ -127,7 +134,8 @@ def build_daily_digest(
                 for tid, cnt in by_day_tech[dk].most_common(6)
             ]
             day_runs = runs_by_day.get(dk, [])
-            best_run = next((x for x in day_runs if (x.get("attempted") or 0) > 0), None)
+            valid_runs = [x for x in day_runs if (x.get("attempted") or 0) > 0]
+            best_run = max(valid_runs, key=lambda x: (x.get("attempted") or 0, x.get("started_at") or "")) if valid_runs else None
             days.append(
                 {
                     "date": dk,
@@ -135,6 +143,8 @@ def build_daily_digest(
                     "weekday": weekday,
                     "is_today": dk == today_key,
                     "total": by_day_total[dk],
+                    "p0_count": by_day_p0[dk],
+                    "p1_count": by_day_p1[dk],
                     "verified_dates": by_day_verified[dk],
                     "by_kind": kind_map,
                     "top_tech": top_tech,
@@ -147,7 +157,10 @@ def build_daily_digest(
         latest_date = all_day_keys[0] if all_day_keys else None
         selected_date = None
         items: list[dict[str, Any]] = []
+        top_signals: list[dict[str, Any]] = []
         if include_items:
+            from radar.intelligence import cluster_items
+
             if date and DATE_RE.match(date):
                 selected_date = date
             else:
@@ -160,7 +173,12 @@ def build_daily_digest(
                     "COALESCE(published_at, '') DESC, fetched_at DESC",
                     (start_utc, end_utc),
                 ).fetchall()
-                items = _hydrate_items(cn, item_rows)
+                items = cluster_items(_hydrate_items(cn, item_rows))
+                top_signals = sorted(
+                    [x for x in items if (x.get("importance_level") in ("P0", "P1"))],
+                    key=lambda x: (x.get("importance_score") or 0, x.get("published_at") or ""),
+                    reverse=True,
+                )[:5]
 
     payload: dict[str, Any] = {
         "timezone": "Asia/Shanghai",
@@ -175,4 +193,5 @@ def build_daily_digest(
     if include_items:
         payload["selected_date"] = selected_date
         payload["items"] = items
+        payload["top_signals"] = top_signals
     return payload

@@ -129,6 +129,13 @@ NEW_ITEM_COLUMNS = [
     ("ingest_batch", "TEXT NOT NULL DEFAULT 'daily'"),
     ("scraper_version", "TEXT NOT NULL DEFAULT '2.0.0'"),
     ("needs_review", "INTEGER NOT NULL DEFAULT 0"),
+    ("price_info", "TEXT"),
+    ("entities_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("event_type", "TEXT NOT NULL DEFAULT 'industry_update'"),
+    ("journal_tier", "TEXT NOT NULL DEFAULT 'not_applicable'"),
+    ("importance_score", "INTEGER NOT NULL DEFAULT 30"),
+    ("importance_level", "TEXT NOT NULL DEFAULT 'P2'"),
+    ("importance_reasons_json", "TEXT NOT NULL DEFAULT '[]'"),
     ("extra_json", "TEXT NOT NULL DEFAULT '{}'"),
 ]
 
@@ -361,7 +368,8 @@ def upsert_item(record: dict[str, Any], *, db_path: Path | None = None) -> str:
         published_precision = "unknown"
 
     kind = record.get("kind") or "产业动态"
-    if is_noise_item(title, summary or "", kind):
+    source_name = str(record.get("source") or "unknown")
+    if is_noise_item(title, summary or "", kind, source_name):
         return "rejected"
     suggested = record.get("category") or record.get("primary_category") or "general"
     cls = classify_tech(title, summary or "", suggested)
@@ -376,11 +384,40 @@ def upsert_item(record: dict[str, Any], *, db_path: Path | None = None) -> str:
         project_stage = detect_project_stage(title, summary or "")
 
     now = utcnow_iso()
-    source_name = str(record.get("source") or "unknown")
     cred_tier = str(record.get("credibility_tier") or "S1")
-    region = str(record.get("region") or ("CN" if detect_language(title) == "zh" else "INTL"))
     lang = str(record.get("language") or detect_language(title))
+    raw_region = str(record.get("region") or ("CN" if lang == "zh" else "INTL"))
     ver_status = record.get("verification_status") or ("verified" if date_quality == "verified" else "metadata_only")
+
+    from radar.intelligence import enrich_item_intelligence
+
+    intel = enrich_item_intelligence(
+        {
+            "title": title,
+            "summary": summary,
+            "source": source_name,
+            "publisher": record.get("publisher") or source_name,
+            "kind": kind,
+            "sub_kind": record.get("sub_kind"),
+            "region": raw_region,
+            "credibility_tier": cred_tier,
+            "policy_status": policy_status,
+            "project_stage": project_stage,
+            "capacity_info": capacity_info,
+            "price_info": record.get("price_info"),
+            "solid_state_status": solid_status,
+            "is_preprint": bool(record.get("is_preprint")),
+            "date_quality": date_quality,
+        }
+    )
+    region = intel["region"]
+    price_info = intel["price_info"]
+    entities_json = json.dumps(intel["entities"], ensure_ascii=False)
+    event_type = intel["event_type"]
+    journal_tier = intel["journal_tier"]
+    importance_score = int(intel["importance_score"])
+    importance_level = intel["importance_level"]
+    importance_reasons_json = json.dumps(intel["importance_reasons"], ensure_ascii=False)
 
     with connect(db_path) as cn:
         existing, _reason = _find_existing_item(cn, url, doi, doc_number, title, published_at, kind)
@@ -422,8 +459,9 @@ def upsert_item(record: dict[str, Any], *, db_path: Path | None = None) -> str:
                 cn.execute(
                     "UPDATE items SET published_at=?, date_quality=?, published_precision=?, date_evidence=?, "
                     "summary=?, last_verified_at=?, updated_at=?, doc_number=COALESCE(doc_number, ?), "
-                    "capacity_info=COALESCE(capacity_info, ?), attachment_url=COALESCE(attachment_url, ?) WHERE id=?",
-                    (new_pub, new_dq, new_prec, new_ev, new_sum, now, now, doc_number, capacity_info, record.get("attachment_url"), item_id),
+                    "capacity_info=COALESCE(capacity_info, ?), attachment_url=COALESCE(attachment_url, ?), "
+                    "price_info=COALESCE(price_info, ?) WHERE id=?",
+                    (new_pub, new_dq, new_prec, new_ev, new_sum, now, now, doc_number, capacity_info, record.get("attachment_url"), price_info, item_id),
                 )
                 return "updated"
             cn.execute("UPDATE items SET last_verified_at=? WHERE id=?", (now, item_id))
@@ -438,7 +476,9 @@ def upsert_item(record: dict[str, Any], *, db_path: Path | None = None) -> str:
                 fetched_at, last_verified_at, date_quality, date_evidence,
                 verification_status, credibility_tier, doi, summary, attachment_url,
                 doc_number, policy_status, effective_date, project_stage, capacity_info,
-                is_preprint, access_status, ingest_batch, scraper_version, needs_review, extra_json
+                is_preprint, access_status, ingest_batch, scraper_version, needs_review,
+                price_info, entities_json, event_type, journal_tier,
+                importance_score, importance_level, importance_reasons_json, extra_json
             ) VALUES (
                 :id, :title, :title_zh, :raw_url, :url, :source, :publisher, :kind, :sub_kind,
                 :category, :primary_category, :solid_state_status, :sub_tags_json,
@@ -446,7 +486,9 @@ def upsert_item(record: dict[str, Any], *, db_path: Path | None = None) -> str:
                 :fetched_at, :last_verified_at, :date_quality, :date_evidence,
                 :verification_status, :credibility_tier, :doi, :summary, :attachment_url,
                 :doc_number, :policy_status, :effective_date, :project_stage, :capacity_info,
-                :is_preprint, :access_status, :ingest_batch, :scraper_version, :needs_review, :extra_json
+                :is_preprint, :access_status, :ingest_batch, :scraper_version, :needs_review,
+                :price_info, :entities_json, :event_type, :journal_tier,
+                :importance_score, :importance_level, :importance_reasons_json, :extra_json
             )""",
             {
                 "id": ident,
@@ -487,6 +529,13 @@ def upsert_item(record: dict[str, Any], *, db_path: Path | None = None) -> str:
                 "ingest_batch": record.get("ingest_batch") or "daily",
                 "scraper_version": SCRAPER_VERSION,
                 "needs_review": int(bool(record.get("needs_review") or cls.needs_review)),
+                "price_info": price_info,
+                "entities_json": entities_json,
+                "event_type": event_type,
+                "journal_tier": journal_tier,
+                "importance_score": importance_score,
+                "importance_level": importance_level,
+                "importance_reasons_json": importance_reasons_json,
                 "extra_json": json.dumps(record.get("extra") or {}, ensure_ascii=False),
             },
         )
@@ -520,10 +569,15 @@ def _hydrate_items(cn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict
         d = dict(r)
         d["tech_tags"] = tags_map.get(r["id"]) or [d.get("primary_category") or "general"]
         d["sources"] = src_map.get(r["id"]) or [{"name": d["source"], "url": d["url"], "tier": d.get("credibility_tier", "S1")}]
-        try:
-            d["sub_tags"] = json.loads(d.get("sub_tags_json") or "[]")
-        except Exception:
-            d["sub_tags"] = []
+        for jkey, out_key in (
+            ("sub_tags_json", "sub_tags"),
+            ("entities_json", "entities"),
+            ("importance_reasons_json", "importance_reasons"),
+        ):
+            try:
+                d[out_key] = json.loads(d.get(jkey) or "[]")
+            except Exception:
+                d[out_key] = []
         d["is_preprint"] = bool(d.get("is_preprint"))
         d["needs_review"] = bool(d.get("needs_review"))
         out.append(d)
@@ -557,6 +611,24 @@ def query_items(filters: dict[str, list[str]], *, db_path: Path | None = None) -
     if pstage:
         wh.append("project_stage=?")
         args.append(pstage)
+    event_type = (filters.get("event_type") or [""])[0].strip()
+    if event_type:
+        wh.append("event_type=?")
+        args.append(event_type)
+    importance = (filters.get("importance") or [""])[0].strip()
+    if importance:
+        lvls = [x.strip().upper() for x in importance.split(",") if x.strip().upper() in ("P0", "P1", "P2")]
+        if lvls:
+            wh.append("importance_level IN (" + ",".join("?" for _ in lvls) + ")")
+            args.extend(lvls)
+    jtier = (filters.get("journal_tier") or [""])[0].strip()
+    if jtier in ("top", "standard", "preprint"):
+        wh.append("journal_tier=?")
+        args.append(jtier)
+    entity = (filters.get("entity") or [""])[0].strip()
+    if entity:
+        wh.append("entities_json LIKE ? ESCAPE '\\'")
+        args.append(f'%"{_escape_like(entity)}"%')
     dfrom = (filters.get("date_from") or [""])[0].strip()
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", dfrom):
         wh.append("published_at >= ?")
@@ -584,15 +656,19 @@ def query_items(filters: dict[str, list[str]], *, db_path: Path | None = None) -
         wh.append(
             "(title LIKE ? ESCAPE '\\' OR COALESCE(summary,'') LIKE ? ESCAPE '\\' "
             "OR COALESCE(summary_zh,'') LIKE ? ESCAPE '\\' "
+            "OR COALESCE(entities_json,'') LIKE ? ESCAPE '\\' "
+            "OR COALESCE(price_info,'') LIKE ? ESCAPE '\\' "
             "OR source LIKE ? ESCAPE '\\' OR COALESCE(doc_number,'') LIKE ? ESCAPE '\\' "
             "OR COALESCE(doi,'') LIKE ? ESCAPE '\\')"
         )
-        args.extend([pat] * 6)
+        args.extend([pat] * 8)
 
     where = (" WHERE " + " AND ".join(wh)) if wh else ""
     sort_mode = (filters.get("sort") or ["published"])[0].strip()
     if sort_mode == "fetched":
         order_sql = "fetched_at DESC, COALESCE(published_at,'') DESC"
+    elif sort_mode == "importance":
+        order_sql = "importance_score DESC, COALESCE(published_at,'') DESC, fetched_at DESC"
     else:
         # Verified published dates first, newest first; unverified dates explicitly last
         order_sql = (
@@ -609,6 +685,113 @@ def query_items(filters: dict[str, list[str]], *, db_path: Path | None = None) -
         ).fetchall()
         items = _hydrate_items(cn, rows)
     return {"total": total, "kind_total": kind_total, "items": items, "limit": limit, "offset": offset, "sort": sort_mode}
+
+
+def reclassify_all_items(*, prune_noise: bool = True, db_path: Path | None = None) -> dict[str, int]:
+    """Re-run taxonomy, region inference, entities, unit pricing, importance scoring, and terminology cleanup on stored rows."""
+    from radar.intelligence import enrich_item_intelligence
+    from radar.translate import normalize_storage_terminology
+
+    pruned = updated = recategorized_kind = 0
+    with connect(db_path) as cn:
+        rows = cn.execute("SELECT * FROM items").fetchall()
+        for r in rows:
+            item_id = r["id"]
+            title = r["title"] or ""
+            summary = r["summary"] or ""
+            source = r["source"] or ""
+            kind = r["kind"] or "产业动态"
+
+            if prune_noise and is_noise_item(title, summary, kind, source):
+                cn.execute("DELETE FROM items WHERE id=?", (item_id,))
+                pruned += 1
+                continue
+
+            # Re-route misfiled NEA portal reports / statistics cleanly
+            if source.startswith("国家能源局"):
+                from radar.taxonomy import detect_policy_or_industry
+
+                better_kind = detect_policy_or_industry(title)
+                if better_kind != kind:
+                    kind = better_kind
+                    recategorized_kind += 1
+
+            cls = classify_tech(title, summary, "general")
+            tech_tags = cls.tech_tags or ["general"]
+            primary_cat = tech_tags[0]
+            p_status = r["policy_status"]
+            if kind == "政策文件" and (not p_status or p_status == "unknown"):
+                p_status = detect_policy_status(title, r["sub_kind"] or "")
+            p_stage = r["project_stage"]
+            if kind == "产业动态" and (not p_stage or p_stage == "unknown"):
+                p_stage = detect_project_stage(title, summary)
+            cap = r["capacity_info"] or extract_capacity(f"{title} {summary}")
+            doc_num = r["doc_number"] or extract_doc_number(f"{title} {summary}")
+
+            # Force geography inference for international media & CNESA global columns
+            is_global_outlet = (
+                r["region"] == "INTL"
+                or source in ("Energy-Storage.news", "PV Magazine", "Utility Dive", "RenewEconomy", "Canary Media")
+                or "市场动态" in source
+                or "政策动态" in source
+                or "产业观察" in source
+            )
+            intel = enrich_item_intelligence(
+                {
+                    "title": title,
+                    "summary": summary,
+                    "source": source,
+                    "publisher": r["publisher"] or source,
+                    "kind": kind,
+                    "sub_kind": r["sub_kind"],
+                    "region": r["region"] or "INTL",
+                    "credibility_tier": r["credibility_tier"] or "S1",
+                    "policy_status": p_status,
+                    "project_stage": p_stage,
+                    "capacity_info": cap,
+                    "price_info": None,
+                    "solid_state_status": cls.solid_state_status,
+                    "is_preprint": bool(r["is_preprint"]),
+                    "date_quality": r["date_quality"],
+                },
+                force_region=is_global_outlet,
+            )
+            new_sum_zh = normalize_storage_terminology(r["summary_zh"]) if r["summary_zh"] else r["summary_zh"]
+            cn.execute(
+                """UPDATE items SET
+                    kind=?, category=?, primary_category=?, solid_state_status=?, sub_tags_json=?,
+                    region=?, policy_status=?, project_stage=?, capacity_info=?, doc_number=?,
+                    needs_review=?, price_info=?, entities_json=?, event_type=?, journal_tier=?,
+                    importance_score=?, importance_level=?, importance_reasons_json=?, summary_zh=?
+                WHERE id=?""",
+                (
+                    kind,
+                    primary_cat,
+                    primary_cat,
+                    cls.solid_state_status,
+                    json.dumps(cls.sub_tags, ensure_ascii=False),
+                    intel["region"],
+                    p_status,
+                    p_stage,
+                    cap,
+                    doc_num,
+                    int(bool(cls.needs_review)),
+                    intel["price_info"],
+                    json.dumps(intel["entities"], ensure_ascii=False),
+                    intel["event_type"],
+                    intel["journal_tier"],
+                    int(intel["importance_score"]),
+                    intel["importance_level"],
+                    json.dumps(intel["importance_reasons"], ensure_ascii=False),
+                    new_sum_zh,
+                    item_id,
+                ),
+            )
+            cn.execute("DELETE FROM item_tech_tags WHERE item_id=?", (item_id,))
+            for tg in tech_tags:
+                cn.execute("INSERT OR IGNORE INTO item_tech_tags(item_id, tag) VALUES(?, ?)", (item_id, tg))
+            updated += 1
+    return {"updated": updated, "pruned": pruned, "recategorized_kind": recategorized_kind}
 
 
 def get_counts(db_path: Path | None = None) -> dict[str, Any]:
@@ -677,6 +860,9 @@ def build_categories_payload(db_path: Path | None = None) -> dict[str, Any]:
         "by_kind_by_tech": counts["by_kind_by_tech"],
         "policy_statuses": config.POLICY_STATUS_LABELS,
         "project_stages": config.PROJECT_STAGE_LABELS,
+        "regions": config.REGIONS,
+        "event_types": config.EVENT_TYPE_LABELS,
+        "importance_labels": config.IMPORTANCE_LABELS,
         "total": counts["total"],
     }
 

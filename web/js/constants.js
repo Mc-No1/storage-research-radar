@@ -31,6 +31,28 @@ export const TECH_SHORT = {
   'long-duration': '长时与电网',
   'general': '综合储能',
 };
+export const REGION_LABELS = {
+  CN: '中国',
+  US: '美国',
+  EU: '欧洲',
+  UK: '英国',
+  AU: '澳洲',
+  IN: '印度',
+  INTL: '国际',
+};
+export const EVENT_TYPE_LABELS = {
+  consultation: '征求意见',
+  standard: '技术标准',
+  policy_rule: '政策法规',
+  safety_incident: '安全警示',
+  bidding_price: '招中标/报价',
+  order_contract: '大单/签约',
+  capital_earnings: '资本/财报/扩产',
+  project_milestone: '项目进展',
+  tech_breakthrough: '顶刊/技术突破',
+  market_report: '权威报告',
+  industry_update: '行业动态',
+};
 
 export const ICON_KIND = {
   '': '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',

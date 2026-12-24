@@ -4,8 +4,9 @@ on:
   push:
     branches: ["main", "master"]
   schedule:
-    # 00:00 UTC = 08:00 Asia/Shanghai
-    - cron: "0 0 * * *"
+    # Staggered off-peak 2x daily: 07:37 & 19:37 Asia/Shanghai (23:37 & 11:37 UTC)
+    - cron: "37 23 * * *"
+    - cron: "37 11 * * *"
   workflow_dispatch:
     inputs:
       skip_refresh:
@@ -45,19 +46,27 @@ jobs:
 
       - name: Run daily incremental ingestion (scheduled or manual)
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.skip_refresh)
+        env:
+          RADAR_WEBHOOK_URL: ${{ secrets.RADAR_WEBHOOK_URL }}
+          RADAR_TG_BOT_TOKEN: ${{ secrets.RADAR_TG_BOT_TOKEN }}
+          RADAR_TG_CHAT_ID: ${{ secrets.RADAR_TG_CHAT_ID }}
+          RADAR_SITE_URL: ${{ secrets.RADAR_SITE_URL }}
         run: |
           set +e
           python server.py --refresh > /tmp/refresh_result.json
           rc=$?
           TODAY_SH="$(TZ=Asia/Shanghai date +%F)"
-          python server.py --translate --translate-date "$TODAY_SH" --limit "${RADAR_TRANSLATE_LIMIT:-80}" > /tmp/translate_result.json
+          python server.py --translate --translate-date "$TODAY_SH" --translate-limit "${RADAR_TRANSLATE_LIMIT:-80}" > /tmp/translate_result.json
           tx_rc=$?
+          python server.py --notify --brief-date "$TODAY_SH" > /tmp/notify_result.json
+          nt_rc=$?
           set -e
           python server.py --checkpoint
           python - <<'PY'
           import json, os, pathlib
           p = pathlib.Path("/tmp/refresh_result.json")
           tp = pathlib.Path("/tmp/translate_result.json")
+          np = pathlib.Path("/tmp/notify_result.json")
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if not summary:
               raise SystemExit(0)
@@ -82,9 +91,17 @@ jobs:
               lines.append(f"- Could not parse refresh_result.json: `{exc}`")
           try:
               td = json.loads(tp.read_text(encoding="utf-8"))
-              lines.append(f"- Chinese summaries translated: **{td.get('translated', 0)}/{td.get('attempted', 0)}** (Failed: **{td.get('failed', 0)}**, Rate-limited: **{td.get('rate_limited', False)}**)")
+              lines.append(f"- Chinese summaries translated (today only): **{td.get('translated', 0)}/{td.get('attempted', 0)}** (Failed: **{td.get('failed', 0)}**, Rate-limited: **{td.get('rate_limited', False)}**)")
           except Exception as exc:
               lines.append(f"- Could not parse translate_result.json: `{exc}`")
+          try:
+              nd = json.loads(np.read_text(encoding="utf-8"))
+              if nd.get("skipped"):
+                  lines.append(f"- Webhook/Telegram push: skipped (`{nd.get('reason')}`)")
+              else:
+                  lines.append(f"- Webhook/Telegram push: ok=`{nd.get('ok')}` (P0: **{nd.get('p0_count', 0)}**, Total: **{nd.get('total', 0)}**)")
+          except Exception:
+              pass
           with open(summary, "a", encoding="utf-8") as f:
               f.write("\n".join(lines) + "\n")
           PY
@@ -93,6 +110,9 @@ jobs:
           fi
           if [ "$tx_rc" -ne 0 ]; then
             echo "::warning::server.py --translate exited with code $tx_rc; continuing without blocking publish."
+          fi
+          if [ "$nt_rc" -ne 0 ]; then
+            echo "::warning::server.py --notify exited with code $nt_rc; continuing without blocking publish."
           fi
 
       - name: Commit updated SQLite snapshot back to repository

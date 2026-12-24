@@ -7,6 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23145345'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23f8f8f6' stroke-width='2.2'/%3E%3Ccircle cx='16' cy='16' r='2.8' fill='%23f8f8f6'/%3E%3C/svg%3E">
   <meta name="description" content="全球储能研究论文、市场报告、政策文件与产业动态情报平台">
   <title>储能研究雷达 · Storage Research Radar</title>
+  <link rel="alternate" type="application/rss+xml" title="储能研究雷达 RSS" href="./feed.xml">
   <link rel="stylesheet" href="./tokens.css">
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -52,7 +53,7 @@
           <span class="health-dot" aria-hidden="true"></span>
           <span class="health-copy">
             <strong id="source-count">—</strong>
-            <small>每日 08:00 更新</small>
+            <small>每日 07:37 / 19:37 更新</small>
           </span>
         </button>
       </div>
@@ -78,7 +79,7 @@
             <circle cx="11" cy="11" r="7.5"/>
             <path d="m20.5 20.5-3.8-3.8"/>
           </svg>
-          <input type="search" id="q" placeholder="搜索主题、机构、文号或 DOI" autocomplete="off" aria-label="搜索资讯">
+          <input type="search" id="q" placeholder="搜索主题、企业、机构、文号或 DOI" autocomplete="off" aria-label="搜索资讯">
           <kbd class="kbd" aria-hidden="true">⌘K</kbd>
         </label>
 
@@ -89,11 +90,15 @@
             <option value="">全部地区</option>
             <option value="CN">中国</option>
             <option value="US">美国</option>
-            <option value="EU">欧盟</option>
+            <option value="EU">欧洲</option>
+            <option value="UK">英国</option>
+            <option value="AU">澳洲</option>
+            <option value="IN">印度</option>
             <option value="INTL">国际</option>
           </select>
           <select id="sort" aria-label="排序方式">
             <option value="published">最新发表</option>
+            <option value="importance">重要度优先</option>
             <option value="fetched">最近收录</option>
           </select>
           <button type="button" class="icon-btn" id="bookmarks-btn" aria-pressed="false" title="我的收藏" aria-label="我的收藏"></button>
@@ -137,6 +142,7 @@
         <section id="daily-view" aria-label="每日新增情报">
           <div id="daily-date-strip" class="date-strip" aria-label="选择收录日期"></div>
           <div id="daily-brief" class="daily-brief" hidden></div>
+          <div id="daily-top-signals" class="top-signals" hidden></div>
           <div id="daily-content" class="daily-content" aria-live="polite">
             <div class="empty">正在汇总每日新增情报…</div>
           </div>
@@ -160,7 +166,7 @@
         </section>
 
         <footer class="footer">
-          <span>储能研究雷达 · 共 <strong id="total-count">—</strong> 条去重情报，<strong id="verified-date-count">—</strong> 条日期已核验</span>
+          <span>储能研究雷达 · 共 <strong id="total-count">—</strong> 条去重情报，<strong id="verified-date-count">—</strong> 条日期已核验 · <a class="footer-rss" href="./feed.xml" target="_blank" rel="noopener noreferrer">RSS 订阅</a></span>
           <span id="last-success">—</span>
         </footer>
       </main>
