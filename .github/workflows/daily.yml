@@ -49,7 +49,8 @@ jobs:
           set +e
           python server.py --refresh > /tmp/refresh_result.json
           rc=$?
-          python server.py --translate --limit "${RADAR_TRANSLATE_LIMIT:-80}" > /tmp/translate_result.json
+          TODAY_SH="$(TZ=Asia/Shanghai date +%F)"
+          python server.py --translate --translate-date "$TODAY_SH" --limit "${RADAR_TRANSLATE_LIMIT:-80}" > /tmp/translate_result.json
           tx_rc=$?
           set -e
           python server.py --checkpoint
