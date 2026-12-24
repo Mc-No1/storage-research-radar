@@ -295,6 +295,65 @@ class ConnectorFallbackTests(unittest.TestCase):
         self.assertEqual(recs[0]["date_evidence"], "openalex-arxiv:publication_date")
         self.assertTrue(recs[0]["is_preprint"])
 
+    def test_openalex_falls_back_to_openaire_on_429(self) -> None:
+        openaire_payload = json.dumps(
+            {
+                "results": [
+                    {
+                        "mainTitle": "All-solid-state lithium battery sulfide electrolyte interface",
+                        "publicationDate": "2026-12-10",
+                        "pids": [{"scheme": "doi", "value": "10.1016/j.est.2026.999999"}],
+                        "container": {"name": "Journal of Energy Storage"},
+                        "descriptions": ["Interfacial stability of all-solid-state lithium battery."],
+                    },
+                    {
+                        "mainTitle": "Dataset on Zenodo battery pack",
+                        "publicationDate": "2026-12-10",
+                        "pids": [{"scheme": "doi", "value": "10.5281/zenodo.123456"}],
+                        "container": {"name": "Zenodo"},
+                    },
+                ]
+            }
+        )
+
+        def fake_oa_429(url: str, **kwargs):
+            if "openalex.org" in url:
+                raise FetchError("rate_limited", "HTTP 429", status=429)
+            return _resp(url, openaire_payload, "application/json")
+
+        with patch.object(research, "fetch_url", side_effect=fake_oa_429):
+            recs, cand = research.fetch_openalex(30, "daily")
+        self.assertGreaterEqual(cand, 2)
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["date_evidence"], "openaire:publicationDate")
+        self.assertEqual(recs[0]["doi"], "10.1016/j.est.2026.999999")
+        self.assertIn("Journal of Energy Storage", recs[0]["source"])
+
+    def test_arxiv_falls_back_to_atom_api_when_openalex_429(self) -> None:
+        empty_rss = "<rss version='2.0'><channel><title>empty</title></channel></rss>"
+        atom_xml = """<feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>https://arxiv.org/abs/2612.99999</id>
+            <title>Sulfide solid-state electrolyte for lithium-metal battery</title>
+            <summary>All-solid-state lithium battery electrochemical performance.</summary>
+            <published>2026-12-20T12:00:00Z</published>
+          </entry>
+        </feed>"""
+
+        def fake_chain(url: str, **kwargs):
+            if "rss.arxiv.org" in url:
+                return _resp(url, empty_rss, "application/xml")
+            if "openalex.org" in url:
+                raise FetchError("rate_limited", "HTTP 429", status=429)
+            return _resp(url, atom_xml, "application/atom+xml")
+
+        with patch.object(research, "fetch_url", side_effect=fake_chain):
+            recs, cand = research.fetch_arxiv_rss(14, "daily")
+        self.assertEqual(cand, 1)
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["date_evidence"], "arxiv-api:published")
+        self.assertEqual(recs[0]["published_at"], "2026-12-20")
+
 
 if __name__ == "__main__":
     unittest.main()
