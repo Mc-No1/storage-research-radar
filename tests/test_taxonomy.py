@@ -52,6 +52,8 @@ class TaxonomyTests(unittest.TestCase):
         self.assertNotEqual(classify_tech("全球首批！亿纬锂能成功注册欧盟电池护照").solid_state_status, "unverified")
         self.assertNotEqual(classify_tech("Ganfeng Lithium: Strong Q3 results").solid_state_status, "unverified")
         self.assertNotEqual(classify_tech("Why sulfur stays present in lithium-sulfur pouch cells").solid_state_status, "unverified")
+        self.assertEqual(classify_tech("两部门关于做好锂离子电池产业链供应链协同稳定发展工作的通知").solid_state_status, "confirmed_non_all_solid")
+        self.assertEqual(classify_tech("模拟锂电池热失控，贵州开展数据中心储能火灾实战演练！").solid_state_status, "not_applicable")
         # Confirmed noise rejected
         self.assertTrue(is_noise_item("国务院办公厅转发关于加快推进快递包装绿色转型意见的通知"))
         self.assertTrue(is_noise_item("Correction to: 'A composite polymer electrolyte for all-solid-state lithium battery'"))
@@ -68,6 +70,10 @@ class TaxonomyTests(unittest.TestCase):
     def test_policy_and_stage_semantics(self):
         self.assertEqual(detect_policy_status("关于向社会公开征求《新型储能项目管理规范》意见的公告"), "consultation")
         self.assertEqual(detect_policy_status("关于印发《虚拟电厂参与电力市场交易工作指引》的通知"), "published")
+        self.assertEqual(detect_policy_status("国务院办公厅关于完善全国统一电力市场体系的实施意见"), "published")
+        self.assertEqual(detect_policy_status("中共中央 国务院关于加快经济社会发展全面绿色转型的意见"), "published")
+        self.assertEqual(detect_policy_status("国家能源局综合司关于内蒙古电力交易中心开展绿色电力证书交易请示的复函"), "published")
+        self.assertEqual(detect_policy_status("国家能源局关于电力市场典型违规案件的通报"), "published")
         self.assertEqual(detect_policy_status("国家发改委有关负责同志答记者问"), "interpretation")
         self.assertEqual(detect_policy_status("废止有关旧版办法的公告"), "repealed")
         self.assertNotEqual(detect_policy_status("公开征求意见稿"), "effective")

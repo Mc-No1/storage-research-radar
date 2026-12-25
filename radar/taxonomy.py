@@ -225,9 +225,9 @@ def classify_tech(title: str, summary: str = "", suggested: str = "general") -> 
                 needs_review = True
         else:
             tags.append("li-other")
-            if re.search(r"liquid|液态|li[ -]?ion|lithium[ -]?ion|lfp|磷酸铁锂|ncm|三元|li[ -]?s\b|lithium[ -]?sulfur|锂硫", t_li_check, re.I):
+            if re.search(r"liquid|液态|li[ -]?ion|lithium[ -]?ion|锂离子|lfp|磷酸铁锂|ncm|三元|li[ -]?s\b|lithium[ -]?sulfur|锂硫", t_li_check, re.I):
                 solid_status = "confirmed_non_all_solid"
-            elif re.search(r"电池护照|battery\s+passport|results|earnings|财报|营收|业绩|q[1-4]\s+|stock|share|market|supply\s+chain|回收|recycling", t_li_check, re.I):
+            elif re.search(r"电池护照|battery\s+passport|results|earnings|财报|营收|业绩|q[1-4]\s+|stock|share|market|supply\s+chain|回收|recycling|演练|消防|火灾", t_li_check, re.I):
                 solid_status = "not_applicable"
             elif re.search(r"batter|cell|electrolyte|cathode|anode|电池|电解质|正极|负极", t_li_check, re.I):
                 solid_status = "unverified"
@@ -307,7 +307,7 @@ def detect_policy_status(title: str, doc_type: str = "") -> str:
         return "draft"
     if re.search(r"已生效|现行有效|施行|effective\s+date", text, re.I):
         return "effective"
-    if re.search(r"印发|发布|通知|批复|办法|条例|规定|指导意见|实施方案|行动方案|监管规则|final\s+rule|rule\b|notice|order", text, re.I):
+    if re.search(r"印发|发布|通知|批复|复函|办法|条例|规定|指导意见|实施意见|的意见|实施方案|行动方案|工作方案|监管规则|工作指引|执法案例|通报|final\s+rule|rule\b|notice|order", text, re.I):
         return "published"
     return "unknown"
 

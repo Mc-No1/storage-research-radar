@@ -107,8 +107,12 @@ function makeNavBtn(label, value, type, count, iconSvg = '', fullTitle = '') {
     state.expandedId = null;
     state.offset = 0;
     state.items = [];
-    if (type === 'kind') state.kind = value;
-    else state.category = value;
+    if (type === 'kind') {
+      state.kind = value;
+      state.category = '';
+    } else {
+      state.category = value;
+    }
     renderNavigation();
     activeReloader();
   });
@@ -146,6 +150,7 @@ export function renderShareStrip() {
       state.bookmarks = false;
       state.expandedId = null;
       state.kind = it.id && active ? '' : it.id;
+      state.category = '';
       state.offset = 0;
       state.items = [];
       renderNavigation();

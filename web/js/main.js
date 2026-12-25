@@ -91,7 +91,7 @@ function bindEvents() {
 
   el('mobile-filter-toggle').addEventListener('click', () => setMobileFilter(!state.mobileFilterOpen));
   el('kind').addEventListener('change', e => {
-    state.kind = e.target.value; state.bookmarks = false; state.expandedId = null; state.offset = 0; state.items = [];
+    state.kind = e.target.value; state.category = ''; state.bookmarks = false; state.expandedId = null; state.offset = 0; state.items = [];
     renderNavigation(); reloadCurrentView();
   });
   el('category').addEventListener('change', e => {
