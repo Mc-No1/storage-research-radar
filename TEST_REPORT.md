@@ -56,3 +56,22 @@
 1. **真实 Chrome 桌面端（1280×800）与移动端（390×844）图形界面点击验收**：**因外部条件受阻（未执行）**。原因：本机 Chrome 未开启远程调试，`%LOCALAPPDATA%\Google\Chrome\User Data\DevToolsActivePort` 不存在。用户醒来后在 Chrome 打开 `chrome://inspect/#remote-debugging` 开启远程调试即可立即补测。
 2. **云端生产部署与 HTTPS 外网可访问地址**：**未执行**（本地无 `vercel`/`gh` CLI 与部署凭证）。
 3. **每日北京时间 08:00 无人值守自然到点跨日触发**：**已实现未端到端验证**（调度逻辑与持久化防重触发单测通过，但未做 24 小时挂机实测）。
+
+## 六、云端浏览器 UI 验收与未确认条目复核（2026-12-25）
+
+- **执行环境**：Linux 云端环境 / Python 3.12 / SQLite / 静态快照模式（`python3 server.py --export-static dist/pages`，722 条记录，722 条日期已核验，34/34 来源正常）
+- **自动化回归测试**：`node --check web/js/render.js web/js/main.js` 通过；`python3 -m unittest discover -s tests -q` **`Ran 39 tests | OK`**（新增中文 `锂离子`、演练关键词及 `实施意见`/`的意见`/`复函`/`通报` 单测）。
+- **分类规则与一手来源核验**：
+  - `solid_state_status='unverified'`：`27 → 11`（规则修复 10 条：9 条工信部锂离子电池政策 + 1 条火灾实战演练；Europe PMC/OpenAlex 摘要核验 6 篇：`10.1021/jacs.6c09270`、`10.1016/j.jpowsour.2026.240991`、`10.1021/acsami.4c05609` 确认 `confirmed_all_solid` / `li-all-solid`，`10.1016/j.cej.2026.182430`、`10.1002/aenm.71996`、`10.1016/j.jpowsour.2026.240892` 确认 `confirmed_non_all_solid` / `li-other`）。最终分布：`confirmed_all_solid=38`、`confirmed_non_all_solid=40`、`not_applicable=633`、`unverified=11`。
+  - `policy_status='unknown'`：`16 → 8`（规则修复 6 条 + 核验来源补充 2 条：`interpretation` 1 条、`published` 1 条）。最终分布：`published=53`、`interpretation=20`、`consultation=7`、`effective=7`、`repealed=2`、`unknown=8`。
+  - 所有人工核验变更均已将来源与证据写入 `items.extra_json.manual_verification`。
+- **桌面端（`1440×900`）与移动端（`390×844`）浏览器验收**：
+  - **首轮发现并修复真实回归 bug**：选中 `全固态锂电`（38）后点击侧边栏/顶部分类条/移动端下拉框切换 `政策文件`、`市场报告`、`产业动态` 未按 `TAXONOMY.md` 不变量自动清除 `state.category`，导致展示 0 条空状态。已于 `web/js/render.js` 与 `web/js/main.js` 修复。
+  - **复测全绿**：
+    - 桌面侧栏：`全固态锂电 (38)` → `政策文件 (97)` / `市场报告 (25)` / `产业动态 (383)` 均自动清除技术筛选。
+    - 桌面顶部分类条：`全固态锂电 (38)` → `政策 (97)` 自动清除技术筛选。
+    - 交叉筛选保留：`科研进展 (217)` → `全固态锂电 (38)` 保留 `kind=研究论文`。
+    - 移动端（`390×844`）：筛选抽屉 2 列排版均衡，无横向溢出（`html`/`body` 宽度 `375px`，含滚动条 `390px`）；`全固态锂电池 (38)` → `政策文件 (97)` 自动重置技术筛选。
+    - 其他验证：`每日新增`（23 条）、`非全固态锂电`（57 条，其中 11 条展示“全固态未确认”橙标）、搜索 `硫化物`（1 条）、来源健康弹窗（34/34 正常）全部正常；零控制台报错，静态服务器请求日志全为 `200`/`304`（零 `404`、零 `/api/*` 请求）。
+- **新增可复用技能**：`.agents/skills/radar-triage/SKILL.md`（零付费 API、零本地模型、零 Chrome 登录依赖的复核与验收流程）。
+
