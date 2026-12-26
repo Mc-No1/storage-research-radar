@@ -11,10 +11,12 @@
 
 3. **单次抓取范围与数据分布**
    - 首轮历史回填中 `energy_storage_news` 返回了 300 条并入库；后续代码已限流为每次最多取最新 45 条，不影响历史记录。
-   - `solid_state_status='unverified'`（2026-12-25 复核后，库总量 `722`）：由 `27` 条降至 **`11` 条**（修复 `radar/taxonomy.py` 漏认中文 `锂离子` 及火灾演练关键词清除 10 条，并通过 Crossref/Europe PMC/OpenAlex 摘要核验 6 篇论文：`3` 篇确认 `confirmed_all_solid`、`3` 篇确认 `confirmed_non_all_solid`）。剩余 `11` 条在标题与公开摘要中确实缺少“全固态/非全固态”明确证据，保持 `unverified` 并显示橙色“全固态未确认”标签，不作猜测。
-   - `policy_status='unknown'`（2026-12-25 复核后）：由 `16` 条降至 **`8` 条**（扩展 `detect_policy_status` 支持 `实施意见`/`的意见`/`复函`/`工作方案`/`工作指引`/`执法案例`/`通报` 清除 6 条，核验来源补充 2 条：`1` 条 `interpretation`、`1` 条 `published`）。剩余 `8` 条主要为英国 GOV.UK/澳洲 ARENA 的新闻通告、公开信、统计文章或场景分析，保持 `unknown` 待细分。
+   - `solid_state_status='unverified'`（2026-12-26 复核后，库总量 `737`）：2026-12-25 由 `27` 降至 `11`；2026-12-26 复核 Europe PMC 完整摘要确认 `10.1016/j.jcis.2026.140961`（`all-solid-state LiS battery`）为 `confirmed_all_solid` / `li-all-solid`，当前降至 **`10` 条**。剩余 `10` 条在标题与公开摘要中确实缺少“全固态+明确锂电”或“液/半/准固态”明确证据（含 2 篇仅写 ASSB 未注明锂/非锂体系），继续保持 `unverified` 并显示橙色“全固态未确认”标签，不作猜测。
+   - `policy_status='unknown'`（2026-12-26 复核后）：2026-12-25 由 `16` 降至 `8`；每日新增 1 条四川发改委项目清单公示导致升至 `9`，现已在 `detect_policy_status` 补充 `清单公示|项目公示|拟纳入.{0,20}公示` 归入 `consultation`（不误标为已发布/已生效），当前重回 **`8` 条**（英国 GOV.UK/澳洲 ARENA 新闻通告、公开信、统计文章或场景分析，保持 `unknown` 待细分）。
+   - **`samr_standards`（`openstd.samr.gov.cn`）**：2026-12-26 运行记录为 `parse_failed`（`HTTP 200` 但上游返回空响应体 `LEN=0`），当前来源健康度 **`33/34` 正常**，不绕过反爬，持续观察后续定时任务是否恢复。
 
-4. **验证项状态（2026-12-25 更新）**
-   - **桌面端（`1440×900`）与移动端（`390×844`）真实浏览器点击验收**：**已完成并通过**（详见 [TEST_REPORT.md](TEST_REPORT.md) 第六节）。首轮验收捕获了 PR #3 模块化重构遗漏的“切换资讯板块未清除技术筛选”回归 bug，已在 `web/js/render.js` 与 `web/js/main.js` 修复并复测全绿。
-   - **线上生产部署与定时触发**：GitHub Pages 与 `.github/workflows/daily.yml` 每日 `07:37 / 19:37 CST` 双次自动运行已在仓库启用（34/34 来源正常）。
-   - **浏览器验收限制说明**：本次云端浏览器表面不支持 Playwright `networkRequests()` 与 `page.evaluate()`，网络层零 404 / 零 `/api/` 请求通过本地静态服务器日志核验，移动端无横向溢出通过 `boundingBox()`（`375px <= 390px`）与截图目检确认。
+4. **验证项状态与工程护栏（2026-12-26 更新）**
+   - **桌面端（`1440×900`）与移动端（`390×844`）真实浏览器点击验收**：已于 2026-12-25 完成并通过（详见 [TEST_REPORT.md](TEST_REPORT.md) 第六节）。
+   - **工程护栏与可选二级语义复核**：新增根目录精简版 `AGENTS.md`、跨平台 `.agents/hooks.json` + `.agents/hooks/guard_and_check.js`（fail-closed `PreToolUse` 护栏 + 增量 `PostToolUse` 校验），以及严格 opt-in、零第三方依赖的 `radar/decision_triage.py`（`gemini-decision-2`，未设置 `GEMINI_DECISION_API_KEY` 时自动跳过；默认 dry-run）。
+   - **线上生产部署与定时触发**：GitHub Pages 与 `.github/workflows/daily.yml` 每日 `07:37 / 19:37 CST` 双次自动运行已在仓库启用（当前 `33/34` 来源正常）。
+   - **浏览器验收限制说明**：云端浏览器表面不支持 Playwright `networkRequests()` 与 `page.evaluate()`，网络层零 404 / 零 `/api/` 请求通过本地静态服务器日志核验，移动端无横向溢出通过 `boundingBox()` 与截图目检确认。

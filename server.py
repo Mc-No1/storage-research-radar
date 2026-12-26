@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from radar.app import run_server
+from radar.decision_triage import DEFAULT_THRESHOLD, backtest_manual_verifications, triage_pending_items
 from radar.exporter import export_static_site
 from radar.notifier import build_executive_brief, send_webhook_notification
 from radar.pipeline import run_refresh
@@ -28,6 +29,11 @@ def main() -> None:
     parser.add_argument("--translate", action="store_true", help="为缺失中文摘要的英文条目执行免费翻译并退出")
     parser.add_argument("--translate-limit", type=int, default=int(os.getenv("RADAR_TRANSLATE_LIMIT", "80")), help="单次翻译最大条数")
     parser.add_argument("--translate-date", default="", help="仅翻译指定收录日期（YYYY-MM-DD，北京时间）")
+    parser.add_argument("--triage-decisions", action="store_true", help="可选：用 Gemini Decision 2 复核待定条目（未设 Key 自动跳过，默认 dry-run）")
+    parser.add_argument("--apply-decisions", action="store_true", help="与 --triage-decisions 配合使用：将超过阈值的结果写库并记录审计日志")
+    parser.add_argument("--decision-backtest", action="store_true", help="可选：用历史 manual_verification 样本回测 Gemini Decision 2 阈值")
+    parser.add_argument("--decision-threshold", type=float, default=float(os.getenv("RADAR_DECISION_THRESHOLD", str(DEFAULT_THRESHOLD))), help="Decision 2 保守判定阈值（默认 0.92）")
+    parser.add_argument("--decision-limit", type=int, default=int(os.getenv("RADAR_DECISION_LIMIT", "20")), help="单次 Decision 2 最大复核条数")
     parser.add_argument("--reclassify", action="store_true", help="按最新规则重算全库技术标签、地区、实体、报价、重要度并清理噪声")
     parser.add_argument("--keep-noise", action="store_true", help="与 --reclassify 配合使用：仅重算字段，不删除噪声条目")
     parser.add_argument("--brief", action="store_true", help="输出指定日期（默认最新日）的高管情报简报 Markdown 并退出")
@@ -57,6 +63,18 @@ def main() -> None:
             limit=args.translate_limit,
             fetched_date=args.translate_date.strip() or None,
         )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return
+    if args.triage_decisions:
+        res = triage_pending_items(
+            threshold=args.decision_threshold,
+            limit=args.decision_limit,
+            apply=args.apply_decisions,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return
+    if args.decision_backtest:
+        res = backtest_manual_verifications(threshold=args.decision_threshold)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return
     if args.brief:

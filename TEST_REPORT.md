@@ -75,3 +75,19 @@
     - 其他验证：`每日新增`（23 条）、`非全固态锂电`（57 条，其中 11 条展示“全固态未确认”橙标）、搜索 `硫化物`（1 条）、来源健康弹窗（34/34 正常）全部正常；零控制台报错，静态服务器请求日志全为 `200`/`304`（零 `404`、零 `/api/*` 请求）。
 - **新增可复用技能**：`.agents/skills/radar-triage/SKILL.md`（零付费 API、零本地模型、零 Chrome 登录依赖的复核与验收流程）。
 
+## 七、工程护栏、可选 Decision 2 二级复核与增量复核（2026-12-26）
+
+- **执行环境**：Linux 云端环境 / Python 3.12 / Node.js v22 / SQLite WAL（`737` 条记录，`737` 条日期已核验，`33/34` 来源正常；`samr_standards` 上游返回 HTTP 200 空响应体 `LEN=0`，已记录于 [KNOWN_ISSUES.md](KNOWN_ISSUES.md)）。
+- **新增工作流基础设施**：
+  - `AGENTS.md`（50 行内精简路由表：目录地图、验证命令、模型/模式分工、6 条不可妥协红线）。
+  - `.agents/hooks.json` + `.agents/hooks/guard_and_check.js`（跨平台 Node.js 生命周期钩子：`PreToolUse` fail-closed 拦截删库/清历史表并提醒直推 `main` 与引入第三方依赖；`PostToolUse` 增量执行 `node --check` / `py_compile` + 对应单测模块）。9 项契约自测全绿。
+  - `radar/decision_triage.py` + `tests/test_decision_triage.py` + `server.py` CLI 参数（`--triage-decisions` / `--apply-decisions` / `--decision-backtest` / `--decision-threshold` / `--decision-limit`）：纯 Python stdlib 实现可选 Gemini Decisions API（`gemini-decision-2`）二级复核，支持完整 `[0, 1]` 概率区间、保守阈值门禁与审计日志；未设 `GEMINI_DECISION_API_KEY` 时自动跳过。
+- **自动化测试与导出校验**：
+  - `python3 -m unittest discover -s tests -v`：**`Ran 45 tests in 11.608s | OK`**（新增 6 项 `test_decision_triage` 与 1 项 `清单公示` 断言）。
+  - `node --check web/js/*.js .agents/hooks/guard_and_check.js`：通过。
+  - `python3 server.py --triage-decisions` & `--decision-backtest`（无 Key）：均返回 `ok=true, skipped=true`。
+  - `python3 server.py --export-static dist/pages`：通过（`737` 条、`737` 已核验日期、`33/34` 来源正常）。
+- **一手来源复核结果**：
+  - `solid_state_status='unverified'`：`11 → 10`。Europe PMC 全文摘要确认 `10.1016/j.jcis.2026.140961`（`9c7596c9-afda-5ade-b773-f3da78ef610b`）含 `"assembled all-solid-state LiS battery"`，迁移为 `confirmed_all_solid` / `li-all-solid` 并写入 `extra_json.manual_verification`；其余 `10` 条保持 `unverified`。最终分布：`confirmed_all_solid=40`、`confirmed_non_all_solid=41`、`not_applicable=646`、`unverified=10`（标签 `li-all-solid=40`、`li-other=58`、`other-solid=15`）。
+  - `policy_status='unknown'`：`9 → 8`。修复 `radar/taxonomy.py` `detect_policy_status` 识别 `清单公示|项目公示|拟纳入.{0,20}公示` → `consultation`，将 `30615125-3005-5ce6-b3f6-ca7e8f5ecc2f`（四川 2026 电网侧独立储能项目清单公示）更新为 `consultation` 并写入审计日志。最终分布：`published=53`、`interpretation=20`、`consultation=8`、`effective=7`、`repealed=2`、`unknown=8`。
+
