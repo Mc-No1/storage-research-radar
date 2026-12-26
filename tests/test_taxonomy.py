@@ -76,6 +76,7 @@ class TaxonomyTests(unittest.TestCase):
         self.assertEqual(detect_policy_status("国家能源局关于电力市场典型违规案件的通报"), "published")
         self.assertEqual(detect_policy_status("国家发改委有关负责同志答记者问"), "interpretation")
         self.assertEqual(detect_policy_status("废止有关旧版办法的公告"), "repealed")
+        self.assertEqual(detect_policy_status("5.02GW/12.02GWh！四川2026年电网侧独立储能项目清单公示"), "consultation")
         self.assertNotEqual(detect_policy_status("公开征求意见稿"), "effective")
 
         self.assertEqual(detect_project_stage("200MW/800MWh独立储能电站计划建设"), "planned")

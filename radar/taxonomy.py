@@ -299,7 +299,7 @@ def detect_policy_status(title: str, doc_type: str = "") -> str:
     text = f"{title or ''} {doc_type or ''}"
     if re.search(r"废止|失效|repeal", text, re.I):
         return "repealed"
-    if re.search(r"征求意见|公开征求|意见稿|proposed\s+rule|call\s+for\s+feedback|draft\s+regulation|request\s+for\s+public\s+comments|consultation", text, re.I):
+    if re.search(r"征求意见|公开征求|意见稿|清单公示|项目公示|拟纳入.{0,20}公示|proposed\s+rule|call\s+for\s+feedback|draft\s+regulation|request\s+for\s+public\s+comments|consultation", text, re.I):
         return "consultation"
     if re.search(r"解读|答记者问|图解|一图读懂", text, re.I):
         return "interpretation"

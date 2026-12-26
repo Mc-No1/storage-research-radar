@@ -1,0 +1,30 @@
+{
+  "radar-safety-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .agents/hooks/guard_and_check.js pre",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "radar-post-edit-check": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .agents/hooks/guard_and_check.js post",
+            "timeout": 25
+          }
+        ]
+      }
+    ]
+  }
+}
