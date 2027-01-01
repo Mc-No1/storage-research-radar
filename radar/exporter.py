@@ -13,7 +13,7 @@ from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
 from radar import VERSION, config
-from radar.digest import build_daily_digest
+from radar.digest import build_daily_digest, to_shanghai_date
 from radar.notifier import build_executive_brief
 from radar.storage import build_categories_payload, export_all_items, get_status
 
@@ -213,6 +213,18 @@ def export_static_site(
     daily = build_daily_digest(days_limit=90, include_items=False, db_path=db_path)
     brief = build_executive_brief(date=daily.get("latest_date"), db_path=db_path)
     items = export_all_items(db_path=db_path)
+    latest_date = daily.get("latest_date") or (daily.get("days")[0]["date"] if daily.get("days") else "")
+    latest_items = (
+        [it for it in items if to_shanghai_date(it.get("fetched_at")) == latest_date]
+        if latest_date
+        else []
+    )
+    daily_latest = {
+        "date": latest_date,
+        "exported_at": exported_at,
+        "total": len(latest_items),
+        "items": latest_items,
+    }
 
     rss_xml = build_rss_feed_xml(items)
     (dest / "feed.xml").write_text(rss_xml, encoding="utf-8")
@@ -221,6 +233,8 @@ def export_static_site(
     total_bytes += _write_json(data_dir / "categories.json", categories)
     total_bytes += _write_json(data_dir / "status.json", status)
     total_bytes += _write_json(data_dir / "daily.json", daily)
+    daily_latest_bytes = _write_json(data_dir / "daily_latest.json", daily_latest)
+    total_bytes += daily_latest_bytes
     total_bytes += _write_json(data_dir / "brief.json", brief)
     total_bytes += _write_json(
         data_dir / "items.json",
@@ -239,6 +253,7 @@ def export_static_site(
         "p1_count": brief.get("p1_count", 0),
         "feed_path": str(dest / "feed.xml"),
         "js_modules": sorted(k for k in asset_versions if k.startswith("js/")),
+        "daily_latest_bytes": daily_latest_bytes,
         "data_bytes": total_bytes,
         "exported_at": exported_at,
     }

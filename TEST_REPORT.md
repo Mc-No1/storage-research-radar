@@ -91,3 +91,20 @@
   - `solid_state_status='unverified'`：`11 → 10`。Europe PMC 全文摘要确认 `10.1016/j.jcis.2026.140961`（`9c7596c9-afda-5ade-b773-f3da78ef610b`）含 `"assembled all-solid-state LiS battery"`，迁移为 `confirmed_all_solid` / `li-all-solid` 并写入 `extra_json.manual_verification`；其余 `10` 条保持 `unverified`。最终分布：`confirmed_all_solid=40`、`confirmed_non_all_solid=41`、`not_applicable=646`、`unverified=10`（标签 `li-all-solid=40`、`li-other=58`、`other-solid=15`）。
   - `policy_status='unknown'`：`9 → 8`。修复 `radar/taxonomy.py` `detect_policy_status` 识别 `清单公示|项目公示|拟纳入.{0,20}公示` → `consultation`，将 `30615125-3005-5ce6-b3f6-ca7e8f5ecc2f`（四川 2026 电网侧独立储能项目清单公示）更新为 `consultation` 并写入审计日志。最终分布：`published=53`、`interpretation=20`、`consultation=8`、`effective=7`、`repealed=2`、`unknown=8`。
 
+## 八、移动端弱网首屏卡死检修与轻量化改造（2027-01-01）
+
+- **问题排查**：后端采集与 GitHub Actions 连续 **15/15 次全绿**（库总量 `877` 条、`877` 条日期已核验、`34/34` 来源正常，此前异常的 `samr_standards` 已自动恢复）；桌面/云端浏览器直连线上站点无 JS 报错。但手机端 5G 弱网复现卡在 `正在汇总每日新增情报…`（计数全 `—`），根因为：
+  1. `web/js/store.js` 旧版 `loadStaticStore()` 首屏强制等待全量 `data/items.json`（`1.73 MB` 原始 / `272 KB` gzip）下载完成，阻塞了仅 `5.5 KB` gzip 的计数与每日新增渲染。
+  2. 所有 `fetch()` 缺少 `AbortController` 超时与重试逻辑，弱网丢包会永久挂起。
+  3. `loadHeaderAndCounts()` 失败时仅更新手机端隐藏侧栏里的 `#last-success`，首屏无错误提示和“重新加载”按钮。
+  4. 切换历史日期失败时 `day-accordion-head` 未恢复可用，`renderDailyView()` 回退读取上一日 `state.dailyItems` 导致跨日串数据；`dialogs.js` 手动刷新存在重复 `force` 拉取。
+- **修复内容**：
+  - `radar/exporter.py`：新增导出轻量快照 `data/daily_latest.json`（仅最新收录日条目，实测 `114 KB` 原始 / `21.3 KB` gzip，较 `items.json` 缩减 **>90%**），保留 `data/items.json` 完全兼容。
+  - `web/js/store.js`：拆分为 `loadStaticCore()`（仅 `status/categories/daily/daily_latest`，合计 **`26.9 KB` gzip**）与按需懒加载 `loadStaticItems()`；新增 `fetchJsonWithTimeout()`（`15s/25s` `AbortController` 超时 + 1 次瞬断重试）；补充 `2027` 聚类停用词。
+  - `web/js/main.js` / `daily.js` / `render.js` / `dialogs.js`：首屏失败可见错误与“重新加载”按钮；消除 `bootstrap(true)` / `reloadAllData()` 重复拉取；历史日期加载失败恢复按钮状态、清除跨日残留 `top_signals` 与旧条目回退。
+  - `tests/test_static_export.py`：补充 `daily_latest.json` 导出契约断言。
+- **验证结果**：
+  - `python3 -m unittest discover -s tests -q`：**`Ran 45 tests in 12.666s | OK`**
+  - `node --check web/js/*.js .agents/hooks/guard_and_check.js`：通过
+  - 本地静态服务日志核验（`390×844` 首屏）：仅请求 `status.json`、`categories.json`、`daily.json`、`daily_latest.json`，**零 `/api/*`、零 `items.json` 阻塞**，总首屏 JSON 从 `277 KB` gzip 降至 **`26.9 KB` gzip（-90.3%）**。
+

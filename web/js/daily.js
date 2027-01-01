@@ -278,9 +278,19 @@ export async function loadDailyDigest(dateOverride = null, { force = false } = {
     if (state.view === 'daily') renderDailyView();
     return true;
   } catch (e) {
+    renderTopSignals([], []);
     const container = el('daily-content');
     if (container && state.view === 'daily') {
-      container.innerHTML = `<div class="empty"><strong>读取每日新增失败</strong>${escapeText(e.message)}</div>`;
+      const box = document.createElement('div');
+      box.className = 'empty';
+      box.innerHTML = `<strong>读取每日新增失败</strong>${escapeText(e.message || '网络异常')}`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'empty-action';
+      btn.textContent = '重新加载';
+      btn.addEventListener('click', () => loadDailyDigest(targetDate || null, { force: true }));
+      box.append(document.createElement('br'), btn);
+      container.replaceChildren(box);
     }
     return false;
   } finally {
@@ -735,9 +745,16 @@ export function renderDailyView(focusId = null) {
         state.dailyExpandedDays[dayMeta.date] = !expanded;
         if (!expanded && !state.dailyAllItemsByDate[dayMeta.date]) {
           hdr.disabled = true;
-          const resp = await api(`/api/daily?date=${encodeURIComponent(dayMeta.date)}`);
-          state.dailyAllItemsByDate[dayMeta.date] = resp.items || [];
-          hdr.disabled = false;
+          try {
+            const resp = await api(`/api/daily?date=${encodeURIComponent(dayMeta.date)}`);
+            state.dailyAllItemsByDate[dayMeta.date] = resp.items || [];
+          } catch {
+            state.dailyExpandedDays[dayMeta.date] = false;
+            delete state.dailyAllItemsByDate[dayMeta.date];
+            el('results-count').textContent = '历史日期加载失败，请重试';
+          } finally {
+            hdr.disabled = false;
+          }
         }
         renderDailyView();
       });
@@ -768,7 +785,7 @@ export function renderDailyView(focusId = null) {
 
   // Single-day brief mode
   const dayMeta = days.find(x => x.date === state.dailySelectedDate) || days[0];
-  const rawItems = state.dailyAllItemsByDate[dayMeta.date] || state.dailyItems || [];
+  const rawItems = state.dailyAllItemsByDate[dayMeta.date] || [];
   const filtered = getFilteredDailyItems(rawItems);
   renderDailyBriefHeader(dayMeta, filtered, rawItems);
   renderTopSignals(filtered, rawItems);
