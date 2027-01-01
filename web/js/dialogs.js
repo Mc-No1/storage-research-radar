@@ -82,9 +82,9 @@ async function reloadAllData() {
   if (STATIC_MODE) {
     await loadStaticStore(true);
   }
-  const headerOk = await loadHeaderAndCounts(updateRefreshDialogMeta);
-  const dailyOk = await loadDailyDigest(state.dailySelectedDate || null, { force: STATIC_MODE });
-  const listOk = state.view === 'all' ? await load(false) : true;
+  const headerOk = await loadHeaderAndCounts(updateRefreshDialogMeta, { force: false });
+  const dailyOk = await loadDailyDigest(state.dailySelectedDate || null, { force: false });
+  const listOk = state.view === 'all' ? await load(false, { force: false }) : true;
   return headerOk && dailyOk && listOk;
 }
 

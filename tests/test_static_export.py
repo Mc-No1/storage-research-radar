@@ -104,6 +104,12 @@ class StaticExportTests(unittest.TestCase):
             self.assertEqual(daily["days"][0]["total"], 2)
             self.assertNotIn("items", daily)
 
+            daily_latest = json.loads((out / "data" / "daily_latest.json").read_text(encoding="utf-8"))
+            self.assertEqual(daily_latest["date"], daily["latest_date"])
+            self.assertEqual(daily_latest["total"], 2)
+            self.assertEqual(len(daily_latest["items"]), 2)
+            self.assertEqual(summary["daily_latest_bytes"], (out / "data" / "daily_latest.json").stat().st_size)
+
             cats = json.loads((out / "data" / "categories.json").read_text(encoding="utf-8"))
             self.assertEqual(cats["total"], 2)
             self.assertIn("by_tech_by_kind", cats)

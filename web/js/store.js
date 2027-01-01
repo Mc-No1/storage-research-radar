@@ -11,10 +11,14 @@ import {
 } from './constants.js';
 import { shanghaiDateKey } from './utils.js';
 
-let staticStore = null;
-let staticStorePromise = null;
+let staticCore = null;
+let staticCorePromise = null;
+let staticItems = null;
+let staticItemsPromise = null;
 let sessionGhToken = '';
 let sessionAdminToken = '';
+const STATIC_TIMEOUT_MS = 15000;
+const STATIC_ITEMS_TIMEOUT_MS = 25000;
 
 export const state = {
   view: 'daily', // 'daily' | 'all'
@@ -177,7 +181,7 @@ function titleTokenSet(title) {
     .toLowerCase()
     .replace(/^(?:关于印发|关于|解读|图解|一图读懂|权威解读|政策解读|国家能源局|国家发展改革委|工信部|工业和信息化部|财政部)[:：\s]*/u, '')
     .replace(/[\s《》【】\[\]()（）"'`.,;:!?，。、：；！？\-–—_/]+/g, ' ');
-  const stop = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'new', 'energy', 'storage', 'battery', 'sec', 'form', 'files', '2025', '2026']);
+  const stop = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'new', 'energy', 'storage', 'battery', 'sec', 'form', 'files', '2025', '2026', '2027']);
   const tokens = new Set();
   for (const w of s.match(/[a-z0-9]{3,}/g) || []) {
     if (!stop.has(w)) tokens.add(w);
@@ -259,38 +263,97 @@ export function clusterStaticItems(items) {
   return kept;
 }
 
-export async function loadStaticStore(force = false) {
-  if (!force && staticStore) return staticStore;
-  if (!force && staticStorePromise) return staticStorePromise;
-  const bust = force ? `?t=${Date.now()}` : '';
-  const opts = force ? { cache: 'no-store' } : undefined;
-  const req = Promise.all([
-    fetch('./data/status.json' + bust, opts),
-    fetch('./data/categories.json' + bust, opts),
-    fetch('./data/items.json' + bust, opts),
-    fetch('./data/daily.json' + bust, opts).catch(() => null),
-  ]).then(async ([sr, cr, ir, dr]) => {
-    for (const [label, r] of [['status.json', sr], ['categories.json', cr], ['items.json', ir]]) {
-      if (!r.ok) throw new Error(`${label} HTTP ${r.status}`);
+async function fetchJsonWithTimeout(url, opts = {}, { label = url, timeoutMs = STATIC_TIMEOUT_MS, retries = 1 } = {}) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+    try {
+      const r = await fetch(url, ctrl ? { ...opts, signal: ctrl.signal } : opts);
+      if (!r.ok) {
+        const err = new Error(`${label} HTTP ${r.status}`);
+        err.status = r.status;
+        if (r.status >= 500 && attempt < retries) {
+          lastErr = err;
+          await new Promise(res => setTimeout(res, 400));
+          continue;
+        }
+        throw err;
+      }
+      return await r.json();
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        lastErr = new Error(`${label} 请求超时，请检查网络后重试`);
+      } else {
+        lastErr = e;
+      }
+      if (e && e.status && e.status < 500) throw lastErr;
+      if (attempt < retries) {
+        await new Promise(res => setTimeout(res, 400));
+        continue;
+      }
+      throw lastErr;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    const [status, categories, itemsPayload] = await Promise.all([sr.json(), cr.json(), ir.json()]);
-    const daily = dr && dr.ok ? await dr.json() : null;
-    staticStore = {
-      status,
-      categories,
-      daily,
-      items: Array.isArray(itemsPayload?.items) ? itemsPayload.items : [],
-    };
-    return staticStore;
+  }
+  throw lastErr || new Error(`${label} 读取失败`);
+}
+
+export async function loadStaticCore(force = false) {
+  if (!force && staticCore) return staticCore;
+  if (!force && staticCorePromise) return staticCorePromise;
+  const bust = force ? `?t=${Date.now()}` : '';
+  const opts = force ? { cache: 'no-store' } : {};
+  if (force) {
+    staticItems = null;
+    staticItemsPromise = null;
+  }
+  const req = Promise.all([
+    fetchJsonWithTimeout('./data/status.json' + bust, opts, { label: 'status.json', timeoutMs: STATIC_TIMEOUT_MS }),
+    fetchJsonWithTimeout('./data/categories.json' + bust, opts, { label: 'categories.json', timeoutMs: STATIC_TIMEOUT_MS }),
+    fetchJsonWithTimeout('./data/daily.json' + bust, opts, { label: 'daily.json', timeoutMs: STATIC_TIMEOUT_MS }).catch(() => null),
+    fetchJsonWithTimeout('./data/daily_latest.json' + bust, opts, { label: 'daily_latest.json', timeoutMs: STATIC_TIMEOUT_MS, retries: 0 }).catch(() => null),
+  ]).then(([status, categories, daily, dailyLatest]) => {
+    staticCore = { status, categories, daily, dailyLatest };
+    return staticCore;
   });
   if (!force) {
-    staticStorePromise = req.catch(err => {
-      staticStorePromise = null;
+    staticCorePromise = req.catch(err => {
+      staticCorePromise = null;
       throw err;
     });
-    return staticStorePromise;
+    return staticCorePromise;
   }
   return req;
+}
+
+export async function loadStaticItems(force = false) {
+  if (!force && staticItems) return staticItems;
+  if (!force && staticItemsPromise) return staticItemsPromise;
+  const bust = force ? `?t=${Date.now()}` : '';
+  const opts = force ? { cache: 'no-store' } : {};
+  const req = fetchJsonWithTimeout('./data/items.json' + bust, opts, {
+    label: 'items.json',
+    timeoutMs: STATIC_ITEMS_TIMEOUT_MS,
+    retries: 1,
+  }).then(itemsPayload => {
+    staticItems = Array.isArray(itemsPayload?.items) ? itemsPayload.items : [];
+    return staticItems;
+  });
+  if (!force) {
+    staticItemsPromise = req.catch(err => {
+      staticItemsPromise = null;
+      throw err;
+    });
+    return staticItemsPromise;
+  }
+  return req;
+}
+
+export async function loadStaticStore(force = false) {
+  const core = await loadStaticCore(force);
+  return { ...core, items: staticItems || [] };
 }
 
 export function queryStaticItems(store, search) {
@@ -368,11 +431,11 @@ export function queryStaticItems(store, search) {
   };
 }
 
-function buildStaticDailyPayload(store, qs) {
+function buildStaticDailyPayload(core, items, qs) {
   const params = new URLSearchParams(qs || '');
   const reqDate = (params.get('date') || '').trim();
   const incItems = params.get('include_items') !== '0';
-  const base = store.daily || {
+  const base = core.daily || {
     timezone: 'Asia/Shanghai',
     today_date: shanghaiDateKey(new Date().toISOString()),
     latest_date: '',
@@ -388,7 +451,7 @@ function buildStaticDailyPayload(store, qs) {
   if (incItems) {
     payload.selected_date = selectedDate;
     const rawDayItems = selectedDate
-      ? (store.items || []).filter(it => shanghaiDateKey(it.fetched_at) === selectedDate)
+      ? (items || []).filter(it => shanghaiDateKey(it.fetched_at) === selectedDate)
       : [];
     const clustered = clusterStaticItems(rawDayItems);
     payload.items = clustered;
@@ -403,15 +466,30 @@ function buildStaticDailyPayload(store, qs) {
 
 export async function api(url, { force = false } = {}) {
   if (STATIC_MODE) {
-    const store = await loadStaticStore(force);
+    const core = await loadStaticCore(force);
     const [path, qs = ''] = String(url).split('?');
-    if (path === '/api/status') return store.status;
-    if (path === '/api/categories') return store.categories;
-    if (path === '/api/items') return queryStaticItems(store, qs);
-    if (path === '/api/daily') return buildStaticDailyPayload(store, qs);
+    if (path === '/api/status') return core.status;
+    if (path === '/api/categories') return core.categories;
+    if (path === '/api/daily') {
+      const params = new URLSearchParams(qs);
+      const incItems = params.get('include_items') !== '0';
+      if (!incItems) return buildStaticDailyPayload(core, [], qs);
+      const reqDate = (params.get('date') || '').trim();
+      const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(reqDate)
+        ? reqDate
+        : (core.daily?.latest_date || core.daily?.days?.[0]?.date || '');
+      const latestPack = core.dailyLatest;
+      if (latestPack && Array.isArray(latestPack.items) && targetDate && latestPack.date === targetDate) {
+        return buildStaticDailyPayload(core, latestPack.items, qs);
+      }
+      const allItems = await loadStaticItems(force);
+      return buildStaticDailyPayload(core, allItems, qs);
+    }
+    if (path === '/api/items') {
+      const allItems = await loadStaticItems(force);
+      return queryStaticItems({ ...core, items: allItems }, qs);
+    }
     throw new Error(`静态模式不支持接口: ${path}`);
   }
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.json();
+  return fetchJsonWithTimeout(url, {}, { label: url, timeoutMs: STATIC_TIMEOUT_MS, retries: 1 });
 }

@@ -151,14 +151,43 @@ state.view = getSavedView();
 state.dailyGroupMode = getSavedDailyGroup();
 bindEvents();
 
-(async () => {
-  await loadHeaderAndCounts(updateRefreshDialogMeta);
+function renderBootstrapError(msg = '网络超时或响应异常，请检查连接后重试。') {
+  const show = targetId => {
+    const container = el(targetId);
+    if (!container) return;
+    const box = document.createElement('div');
+    box.className = 'empty';
+    box.innerHTML = `<strong>加载失败</strong>`;
+    const p = document.createElement('div');
+    p.textContent = msg;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'empty-action';
+    btn.textContent = '重新加载';
+    btn.addEventListener('click', () => bootstrap(true));
+    box.append(p, document.createElement('br'), btn);
+    container.replaceChildren(box);
+  };
+  el('results-count').textContent = '加载失败';
+  if (state.view === 'daily' && !state.bookmarks) show('daily-content');
+  else show('cards');
+}
+
+async function bootstrap(force = false) {
+  const headerOk = await loadHeaderAndCounts(updateRefreshDialogMeta, { force });
   syncViewContainers();
+  if (!headerOk) {
+    renderBootstrapError('未能获取最新快照（可能受弱网或跨境网络波动影响）。');
+    return;
+  }
   if (state.view === 'daily') {
-    await loadDailyDigest(null);
+    await loadDailyDigest(state.dailySelectedDate || null, { force: false });
   } else {
     // Load lightweight daily summary in background for badge & teaser strip
-    loadDailyDigest(null);
-    await load(false);
+    loadDailyDigest(null, { force: false });
+    await load(false, { force: false });
   }
-})();
+}
+
+window.__RADAR_BOOTED__ = true;
+bootstrap(false);

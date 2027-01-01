@@ -476,7 +476,7 @@ export function renderCards(focusId = null) {
   bindRowEvents(container, renderCards, focusId);
 }
 
-export async function load(append = false) {
+export async function load(append = false, { force = false } = {}) {
   if (!append) el('cards').innerHTML = '<div class="empty">加载中…</div>';
   try {
     const qs = new URLSearchParams({
@@ -494,7 +494,7 @@ export async function load(append = false) {
       if (state.journalTier) qs.set('journal_tier', state.journalTier);
       if (state.q.trim()) qs.set('q', state.q.trim());
     }
-    const d = await api('/api/items?' + qs.toString());
+    const d = await api('/api/items?' + qs.toString(), { force });
     state.total = d.total;
     state.kindTotal = d.kind_total ?? d.total;
     state.items = append ? state.items.concat(d.items) : d.items;
@@ -503,7 +503,16 @@ export async function load(append = false) {
     renderCards();
     return true;
   } catch (e) {
-    el('cards').innerHTML = `<div class="empty"><strong>读取失败</strong>${escapeText(e.message)}</div>`;
+    const box = document.createElement('div');
+    box.className = 'empty';
+    box.innerHTML = `<strong>读取失败</strong>${escapeText(e.message || '网络异常')}`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'empty-action';
+    btn.textContent = '重新加载';
+    btn.addEventListener('click', () => load(false, { force: true }));
+    box.append(document.createElement('br'), btn);
+    el('cards').replaceChildren(box);
     return false;
   }
 }
@@ -535,9 +544,9 @@ export function updateMetaTimestamps(onMetaUpdated = null) {
   if (typeof onMetaUpdated === 'function') onMetaUpdated();
 }
 
-export async function loadHeaderAndCounts(onMetaUpdated = null) {
+export async function loadHeaderAndCounts(onMetaUpdated = null, { force = false } = {}) {
   try {
-    const [s, c] = await Promise.all([api('/api/status'), api('/api/categories')]);
+    const [s, c] = await Promise.all([api('/api/status', { force }), api('/api/categories', { force })]);
     state.statusData = s;
     state.categories = c.categories || [];
     state.kinds = c.kinds || [];
